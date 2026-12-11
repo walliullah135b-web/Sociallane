@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "next dev",
-    "build": "prisma generate && next build && node scripts/copy-static.mjs && npm run build:worker",
+    "build": "prisma generate && next build && node scripts/copy-static.mjs && npm run build:worker && npm run build:desktop",
     "start": "node .next/standalone/server.js",
     "worker": "tsx src/worker/index.ts",
     "start:all": "node scripts/start-all.mjs",
@@ -21,7 +21,8 @@
     "test:integration": "vitest run tests/integration",
     "test:e2e": "node tests/e2e/smoke.mjs",
     "build:worker": "esbuild src/worker/index.ts --bundle --platform=node --target=node20 --format=esm --packages=external --tsconfig=tsconfig.json --outfile=dist/worker.mjs",
-    "worker:prod": "node dist/worker.mjs"
+    "worker:prod": "node dist/worker.mjs",
+    "build:desktop": "esbuild src/desktop/service.ts --bundle --platform=node --format=esm --target=node20 --packages=external --outfile=dist/service.mjs && cp src/desktop/web-entry.mjs dist/web-entry.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
@@ -30,14 +31,15 @@
     "@node-rs/argon2": "^2.2.2",
     "@prisma/client": "^6.19.3",
     "clsx": "^2.1.1",
+    "embedded-postgres": "17.12.0-beta.19",
     "luxon": "^3.7.2",
     "next": "^15.5.29",
     "nodemailer": "^10.6.6",
+    "prisma": "^6.19.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "simple-icons": "^16.40.0",
-    "zod": "^3.25.76",
-    "prisma": "^6.19.3"
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/luxon": "^3.7.6",
@@ -46,13 +48,13 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.7.1",
+    "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-config-next": "^15.5.29",
     "postcss": "^8.5.34",
     "tailwindcss": "^3.4.19",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.2",
-    "esbuild": "^0.28.2"
+    "vitest": "^5.1.2"
   }
 }

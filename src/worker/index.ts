@@ -40,6 +40,9 @@ async function shutdown(signal: string) {
 
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
+// Desktop app: started by the SocialLane service over an IPC channel. If that parent dies
+// (even if force-killed), stop too instead of running on without a database.
+if (process.send) process.on("disconnect", () => void shutdown("parent exit"));
 
 main().catch((err) => {
   console.error("[worker] fatal", err);

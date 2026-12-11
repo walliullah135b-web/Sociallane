@@ -30,6 +30,10 @@ export const POST = handler(async (req) => {
     await audit("auth.register_blocked", { ip });
     throw forbidden("Sign-up on this server is invite-only. Ask the administrator to add your email address.");
   }
+  if (env().REGISTRATION_MODE === "first-user" && (await prisma.user.count()) > 0) {
+    await audit("auth.register_blocked", { ip });
+    throw forbidden("This SocialLane app already has its account. Sign in instead.");
+  }
   const existing = await prisma.user.findUnique({ where: { email: body.email } });
   if (existing) {
     // Don't reveal that the address is registered; tell the owner instead.
@@ -45,9 +49,11 @@ export const POST = handler(async (req) => {
       passwordHash: await hashPassword(body.password),
       timezone: body.timezone && isValidTimezone(body.timezone) ? body.timezone : DEFAULT_TZ,
       role: isFirst || admins.includes(body.email) ? "ADMIN" : "USER",
+      // The desktop app runs only on your Mac and has no mail server: the owner is verified on creation.
+      ...(process.env.SOCIALLANE_DESKTOP === "1" ? { emailVerifiedAt: new Date() } : {}),
     },
   });
-  await sendVerificationEmail(user);
+  if (!user.emailVerifiedAt) await sendVerificationEmail(user);
   await createSession(user.id, { ip, userAgent: req.headers.get("user-agent") });
   await audit("auth.register", { userId: user.id, ip });
   return { ok: true, verifyEmail: true, user: toSafeUser(user) };

@@ -15,7 +15,8 @@ const schema = z.object({
   }),
   CRON_SECRET: z.string().optional(),
   // "allowlist": only ADMIN_EMAILS and ALLOWED_SIGNUP_EMAILS can create accounts (use this on a public server).
-  REGISTRATION_MODE: z.enum(["open", "allowlist"]).default("open"),
+  // "first-user": only one account can ever be created (the desktop app: a private, single-user app).
+  REGISTRATION_MODE: z.enum(["open", "allowlist", "first-user"]).default("open"),
   ALLOWED_SIGNUP_EMAILS: z.string().default(""),
 
   // Storage
