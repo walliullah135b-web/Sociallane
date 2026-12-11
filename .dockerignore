@@ -1,0 +1,12 @@
+node_modules
+.next
+dist
+storage
+.git
+.env
+.env.*
+!.env.example
+tests
+test-results
+coverage
+*.log

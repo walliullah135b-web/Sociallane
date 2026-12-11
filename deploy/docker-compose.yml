@@ -1,0 +1,56 @@
+# Self-hosting on any VPS (e.g. Oracle Cloud Always Free, Hetzner, DigitalOcean).
+#   cp .env.example .env   # fill in values; APP_URL=https://your-domain
+#   DOMAIN=your-domain docker compose -f deploy/docker-compose.yml up -d --build
+# Caddy obtains and renews HTTPS certificates automatically.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sociallane
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: sociallane
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sociallane"]
+      interval: 10s
+      retries: 10
+
+  web:
+    build: ..
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      DATABASE_URL: postgresql://sociallane:${POSTGRES_PASSWORD}@db:5432/sociallane
+      SKIP_MIGRATIONS: "0"
+    command: ["node", "scripts/start-all.mjs"]
+    depends_on:
+      db: { condition: service_healthy }
+    volumes: [storage:/app/storage]
+
+  # Optional: a second worker for more throughput. Safe to run alongside the one in "web".
+  # worker:
+  #   build: ..
+  #   restart: unless-stopped
+  #   env_file: ../.env
+  #   environment:
+  #     DATABASE_URL: postgresql://sociallane:${POSTGRES_PASSWORD}@db:5432/sociallane
+  #   command: ["node", "dist/worker.mjs"]
+  #   depends_on: [web]
+  #   volumes: [storage:/app/storage]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [web]
+
+volumes:
+  pgdata:
+  storage:
+  caddy_data:

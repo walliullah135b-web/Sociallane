@@ -1,0 +1,401 @@
+// SocialLane database schema (PostgreSQL).
+// All timestamps are stored in UTC. User-facing times are converted with the
+// user's IANA timezone (default Asia/Karachi).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum Platform {
+  TIKTOK
+  FACEBOOK
+  YOUTUBE
+  INSTAGRAM
+  X
+}
+
+enum ApprovalMode {
+  MANUAL // every post approved individually
+  BATCH // posts can be approved in groups ahead of time
+}
+
+enum AccountStatus {
+  ACTIVE
+  NEEDS_REAUTH // token expired / revoked — publishing paused for this account
+  PAUSED // paused by the user or by the safety monitor
+  DISCONNECTED
+}
+
+enum VideoStatus {
+  UPLOADING
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum AiStatus {
+  NONE
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+}
+
+enum PostStatus {
+  DRAFT
+  AWAITING_APPROVAL
+  SCHEDULED
+  PROCESSING
+  PUBLISHING
+  PUBLISHED
+  FAILED
+  CANCELLED
+  PAUSED
+}
+
+enum ErrorKind {
+  TRANSIENT
+  RATE_LIMIT
+  AUTH
+  PERMANENT
+  UNKNOWN_OUTCOME
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+}
+
+enum EmailTokenType {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+model User {
+  id                 String       @id @default(cuid())
+  email              String       @unique
+  passwordHash       String
+  name               String
+  role               Role         @default(USER)
+  emailVerifiedAt    DateTime?
+  timezone           String       @default("Asia/Karachi")
+  approvalMode       ApprovalMode @default(MANUAL)
+  publishingPaused   Boolean      @default(false)
+  emailNotifications Boolean      @default(true)
+  // Safety defaults applied to every connected account unless overridden per account.
+  defaultDailyLimit  Int          @default(3)
+  defaultWeeklyLimit Int          @default(14)
+  defaultMinInterval Int          @default(120) // minutes between posts on the same account
+  failedLoginCount   Int          @default(0)
+  lockedUntil        DateTime?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  sessions       Session[]
+  emailTokens    EmailToken[]
+  accounts       SocialAccount[]
+  videos         Video[]
+  folders        Folder[]
+  posts          Post[]
+  notifications  Notification[]
+  templates      ScheduleTemplate[]
+  auditLogs      AuditLog[]
+  aiSuggestions  AiSuggestion[]
+  oauthStates    OAuthState[]
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  tokenHash  String   @unique
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+  expiresAt  DateTime
+  lastSeenAt DateTime @default(now())
+  ip         String?
+  userAgent  String?
+
+  @@index([userId])
+}
+
+model EmailToken {
+  id        String         @id @default(cuid())
+  userId    String
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      EmailTokenType
+  tokenHash String         @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime       @default(now())
+
+  @@index([userId, type])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String
+  targetType String?
+  targetId   String?
+  ip         String?
+  meta       Json?
+  createdAt  DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model RateLimitBucket {
+  key     String   @id
+  count   Int
+  resetAt DateTime
+}
+
+model OAuthState {
+  id              String   @id @default(cuid())
+  stateHash       String   @unique
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform        Platform
+  codeVerifierEnc String?
+  expiresAt       DateTime
+  createdAt       DateTime @default(now())
+}
+
+model SocialAccount {
+  id                  String        @id @default(cuid())
+  userId              String
+  user                User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform            Platform
+  externalId          String
+  displayName         String
+  username            String?
+  avatarUrl           String?
+  accessTokenEnc      String
+  refreshTokenEnc     String?
+  tokenExpiresAt      DateTime?
+  refreshExpiresAt    DateTime?
+  scopes              String[]
+  status              AccountStatus @default(ACTIVE)
+  statusReason        String?
+  consecutiveFailures Int           @default(0)
+  meta                Json?
+  dailyLimit          Int?
+  weeklyLimit         Int?
+  minIntervalMinutes  Int?
+  lastCheckedAt       DateTime?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  posts Post[]
+
+  @@unique([userId, platform, externalId])
+  @@index([userId])
+}
+
+model Folder {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  createdAt DateTime @default(now())
+  videos    Video[]
+
+  @@unique([userId, name])
+}
+
+model Video {
+  id                   String      @id @default(cuid())
+  userId               String
+  user                 User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folderId             String?
+  folder               Folder?     @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  title                String
+  originalFilename     String
+  storageKey           String
+  pendingStorageKey    String? // used while a replacement upload is in progress
+  uploadId             String? // S3 multipart upload id while uploading
+  thumbnailKey         String?
+  mimeType             String
+  sizeBytes            BigInt
+  durationSec          Float?
+  width                Int?
+  height               Int?
+  videoCodec           String?
+  audioCodec           String?
+  fps                  Float?
+  sha256               String?
+  status               VideoStatus @default(UPLOADING)
+  statusReason         String?
+  aiStatus             AiStatus    @default(NONE)
+  aiError              String?
+  preferredTitle       String?
+  preferredCaption     String?
+  preferredDescription String?
+  preferredHashtags    String[]
+  deletedAt            DateTime? // soft delete: file removed, record kept for publishing history
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+
+  posts         Post[]
+  aiSuggestions AiSuggestion[]
+
+  @@index([userId, createdAt])
+  @@index([userId, sha256])
+}
+
+model AiSuggestion {
+  id                   String   @id @default(cuid())
+  videoId              String
+  video                Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  userId               String
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider             String
+  model                String
+  summary              String // what the model observed in the video
+  titles               String[]
+  captions             String[]
+  hashtags             String[]
+  description          String
+  platformDescriptions Json?
+  createdAt            DateTime @default(now())
+
+  @@index([videoId, createdAt])
+}
+
+model Post {
+  id               String     @id @default(cuid())
+  userId           String
+  user             User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  videoId          String
+  video            Video      @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  socialAccountId  String
+  socialAccount    SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  platform         Platform
+  groupId          String?
+  title            String     @default("")
+  caption          String     @default("")
+  description      String     @default("")
+  hashtags         String[]
+  options          Json? // platform-specific options (privacy, made-for-kids, disclosure...)
+  aiGenerated      Boolean    @default(false)
+  scheduledAt      DateTime // UTC
+  status           PostStatus @default(DRAFT)
+  pausedFromStatus PostStatus?
+  approvedAt       DateTime?
+  attempts         Int        @default(0)
+  maxAttempts      Int        @default(5)
+  nextAttemptAt    DateTime? // when the worker may pick this post up (UTC)
+  lockedBy         String?
+  lockedUntil      DateTime?
+  lastAttemptAt    DateTime?
+  lastError        String?
+  lastErrorCode    String?
+  errorKind        ErrorKind?
+  remoteId         String?
+  remoteUrl        String?
+  remoteState      Json? // checkpoints (upload session, publish id, container id) for safe resume
+  publishedAt      DateTime?
+  idempotencyKey   String     @unique @default(uuid())
+  reminderSentAt   DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  logs    PublishLog[]
+  metrics MetricSnapshot[]
+
+  @@index([status, nextAttemptAt])
+  @@index([userId, scheduledAt])
+  @@index([socialAccountId, scheduledAt])
+  @@index([videoId])
+}
+
+model PublishLog {
+  id        String   @id @default(cuid())
+  postId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  level     String // info | warn | error
+  event     String
+  message   String
+  data      Json?
+  createdAt DateTime @default(now())
+
+  @@index([postId, createdAt])
+}
+
+model MetricSnapshot {
+  id        String   @id @default(cuid())
+  postId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  views     Int?
+  likes     Int?
+  comments  Int?
+  shares    Int?
+  source    String // always "platform": values come from the official API
+  fetchedAt DateTime @default(now())
+
+  @@index([postId, fetchedAt])
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  title     String
+  body      String
+  link      String?
+  dedupeKey String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, createdAt])
+}
+
+model ScheduleTemplate {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  config    Json
+  createdAt DateTime @default(now())
+
+  @@unique([userId, name])
+}
+
+model Job {
+  id          String    @id @default(cuid())
+  type        String
+  payload     Json
+  status      JobStatus @default(QUEUED)
+  runAt       DateTime  @default(now())
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3)
+  lockedBy    String?
+  lockedUntil DateTime?
+  lastError   String?
+  dedupeKey   String?   @unique
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, runAt])
+}
+
+model WorkerHeartbeat {
+  id         String   @id
+  lastBeatAt DateTime
+  info       Json?
+}

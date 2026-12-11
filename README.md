@@ -1,0 +1,84 @@
+# SocialLane
+
+Upload a video once, get honest AI-written titles and captions from the footage itself, and schedule it to **YouTube, Facebook Pages, Instagram (Reels), TikTok and X** through their **official APIs and OAuth**, with a persistent, crash-safe publishing queue.
+
+- **Official integrations only.** Every platform uses its own OAuth flow and publishing API. No scraping, browser automation or password sharing. A platform you haven't configured stays disabled: nothing is faked.
+- **Confirm-before-published.** A post is marked *Published* only after the platform confirms it (with its post ID/URL). Ambiguous outcomes are flagged and never retried blindly.
+- **Durable queue.** The queue lives in PostgreSQL. A separate worker claims posts with `FOR UPDATE SKIP LOCKED` plus leases and checkpoints each upload step, so restarts and crashes neither lose nor duplicate posts. No browser timers.
+- **You stay in control.** AI text is never published without your approval. Choose manual (per post) or batch approval (e.g. a month of posts at once).
+- **Account safety.** Per-account daily/weekly limits and minimum gaps, platform ceilings, duplicate detection, frequency warnings, automatic pause after repeated failures, and reconnect prompts for expired or revoked tokens.
+- **Security.** argon2id passwords, AES-256-GCM-encrypted platform tokens, http-only `__Host-` session cookies, CSRF origin checks, nonce-based CSP, rate limiting, audit log, strict per-user data isolation.
+
+## Features
+
+| Area | What you get |
+|---|---|
+| Accounts | Register, login/logout, email verification, password reset, sessions (idle + absolute timeout), lockout after repeated failures, profile & settings, data export, account deletion |
+| Videos | Drag-and-drop multi-file upload straight to storage (resumable multipart for large files), server-side validation with ffprobe (real container/codec, duration, resolution, aspect), thumbnails, preview with streaming, rename, replace, delete, folders, search/filter/sort, bulk select |
+| AI | 5 titles, 3 captions, hashtags, description and per-platform texts from frames of the actual video (Anthropic Claude) or the video itself (Google Gemini). Regenerate, edit, save a preferred version. Anti-clickbait prompt and output cleanup |
+| Scheduling | Per-platform date/time in your timezone (default Asia/Karachi), stored as UTC. Edit, reschedule, cancel, pause/resume, drafts, templates, bulk scheduler for a month or more |
+| Calendar | Month / week / day views, drag-and-drop rescheduling, platform and status filters, conflict highlighting, mobile layout |
+| Platform options | YouTube visibility/audience/category/tags/thumbnail/synthetic media; TikTok creator info, privacy (no default), interaction toggles, commercial disclosure, music consent; Instagram Reels feed sharing; Facebook Pages; X |
+| Queue | Draft → Awaiting approval → Scheduled → Processing → Publishing → Published / Failed / Cancelled / Paused. Exponential backoff with jitter, attempt limits, permanent-error detection, idempotency, logs, manual retry/cancel |
+| Notifications | In-app bell and page, optional email for important events |
+| Analytics | Publishing history and platform-reported metrics only (views/likes/comments/shares where the API provides them). Nothing is estimated |
+| Admin | Aggregate health only (users, post statuses, failures, worker heartbeats). Admins can't read others' content |
+
+## Quick start (local)
+
+Requirements: Node.js 20.11+ (22 recommended), PostgreSQL 14+, ffmpeg/ffprobe on PATH.
+
+```bash
+git clone <your-repo-url> sociallane && cd sociallane
+npm install
+cp .env.example .env
+# fill SESSION_SECRET, TOKEN_ENCRYPTION_KEY, CRON_SECRET:  openssl rand -base64 32
+npx prisma migrate deploy
+npm run dev            # web app on http://localhost:3000
+npm run worker         # in a second terminal: the publishing/processing worker
+```
+
+With `SMTP_URL` empty, verification and reset emails are printed in the web server's log. The first account registered (or any email in `ADMIN_EMAILS`) becomes an admin.
+
+To connect platforms, create developer apps and add their keys: see **[docs/OAUTH_SETUP.md](docs/OAUTH_SETUP.md)**.
+
+## Deploying publicly
+
+See **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**. Recommended low-cost setup:
+
+| Piece | Service | Cost |
+|---|---|---|
+| Web + worker (one Docker container) | Render "Starter" web service | ~$7/month |
+| PostgreSQL | Supabase Free | $0 (500 MB) |
+| Video storage | Cloudflare R2 | $0 up to 10 GB, then $0.015/GB-month, no egress fees |
+| Email | Brevo or Resend free tier | $0 at low volume |
+
+A fully $0 option is a VPS on Oracle Cloud's Always Free tier with `deploy/docker-compose.yml`. Full cost breakdown and free-tier limits: **[docs/COSTS.md](docs/COSTS.md)**.
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components, data model, publishing state machine
+- [docs/WORKER.md](docs/WORKER.md): queue, retries, leases, crash recovery, running the worker
+- [docs/PLATFORMS.md](docs/PLATFORMS.md): per-platform requirements, limits, app review
+- [docs/OAUTH_SETUP.md](docs/OAUTH_SETUP.md): creating developer apps and redirect URIs
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): Render, VPS, environment variables, storage CORS
+- [docs/SECURITY.md](docs/SECURITY.md): threat model and controls
+- [docs/API.md](docs/API.md): HTTP API reference
+- [docs/COSTS.md](docs/COSTS.md): what it costs to run
+
+## Tests
+
+```bash
+npm run typecheck
+npm test                         # unit + integration (needs Postgres; uses database sociallane_test)
+npm run build && npm run start & npm run worker &
+SERVER_LOG=<web log file> npm run test:e2e   # end-to-end smoke & security test with a real browser
+```
+
+What's covered: timezone conversion (Karachi, New York, DST), token encryption, PKCE, platform adapters against mocked official APIs (resumable/chunked uploads, status polling, error classification), the publishing engine (never publish unapproved posts, confirmation before *Published*, backoff and max attempts, permanent vs. transient errors, auth failures → reconnect, unknown outcomes need manual confirmation, platform independence, concurrent workers with exactly-once publishing, crash recovery via lease expiry and checkpoints, missed-slot handling, pacing), duplicate protection (service + database index), conflict and limit checks, manual vs. batch approval, re-approval after edits, user isolation, the real upload → ffprobe → thumbnail pipeline (including fake files), CSRF, cookie flags, security headers, session revocation, rate limiting, and the UI on desktop and mobile.
+
+What can't be tested without real accounts: live publishing to each platform. That needs your developer apps, and for most platforms an app review (see [docs/PLATFORMS.md](docs/PLATFORMS.md)).
+
+## License
+
+MIT
