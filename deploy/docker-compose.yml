@@ -9,6 +9,11 @@
 # See docs/FREE_ARCHITECTURE.md and docs/DEPLOYMENT.md.
 name: sociallane
 
+# Rotate container logs so they can never fill the disk.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "5" }
+
 services:
   db:
     image: postgres:16-alpine
@@ -39,6 +44,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U sociallane"]
       interval: 10s
       retries: 10
+    logging: *logging
     # Not published on any host port: only the app can reach the database.
 
   app:
@@ -57,9 +63,7 @@ services:
     depends_on:
       db: { condition: service_healthy }
     volumes: [videos:/app/storage]
-    logging: &logging
-      driver: json-file
-      options: { max-size: "20m", max-file: "5" }
+    logging: *logging
 
   caddy:
     image: caddy:2-alpine

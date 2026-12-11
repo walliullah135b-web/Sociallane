@@ -14,6 +14,9 @@ const schema = z.object({
     message: "TOKEN_ENCRYPTION_KEY must be 32 bytes, base64-encoded (openssl rand -base64 32)",
   }),
   CRON_SECRET: z.string().optional(),
+  // "allowlist": only ADMIN_EMAILS and ALLOWED_SIGNUP_EMAILS can create accounts (use this on a public server).
+  REGISTRATION_MODE: z.enum(["open", "allowlist"]).default("open"),
+  ALLOWED_SIGNUP_EMAILS: z.string().default(""),
 
   // Storage
   STORAGE_DRIVER: z.enum(["s3", "local"]).default("local"),

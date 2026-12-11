@@ -3,7 +3,10 @@
 # Oracle Cloud Always Free Ampere A1 VM. Safe to re-run.
 #
 #   git clone <your repo> /opt/sociallane && cd /opt/sociallane
-#   sudo bash deploy/setup-vm.sh your.domain.example [you@example.com]
+#   sudo bash deploy/setup-vm.sh your.domain.example you@example.com
+#
+# The email becomes the admin account (the only one allowed to sign up until you
+# add others) and is given to Let's Encrypt for certificate expiry notices.
 #
 # What it does: installs Docker from Ubuntu's repositories, adds swap, opens ports
 # 80/443 in the VM firewall, enables automatic security updates, generates secrets
@@ -15,7 +18,9 @@ set -euo pipefail
 DOMAIN="${1:-}"
 ACME_EMAIL="${2:-}"
 [[ $EUID -eq 0 ]] || { echo "Run with sudo." >&2; exit 1; }
-[[ -n "$DOMAIN" ]] || { echo "Usage: sudo bash deploy/setup-vm.sh <domain> [email-for-letsencrypt]" >&2; exit 1; }
+if [[ -z "$DOMAIN" || ! "$ACME_EMAIL" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]]; then
+  echo "Usage: sudo bash deploy/setup-vm.sh <domain> <your-email>" >&2; exit 1
+fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
@@ -29,6 +34,8 @@ fi
 if ! docker compose version >/dev/null 2>&1; then
   apt-get install -y docker-compose-v2 || apt-get install -y docker-compose-plugin
 fi
+# BuildKit/buildx is needed to build the app image.
+docker buildx version >/dev/null 2>&1 || apt-get install -y docker-buildx || apt-get install -y docker-buildx-plugin
 systemctl enable --now docker
 
 echo "==> Automatic security updates"
@@ -42,9 +49,15 @@ fi
 
 echo "==> Opening ports 80 and 443 in the VM firewall"
 # Oracle's Ubuntu images ship iptables rules that reject everything except SSH.
+# Insert the ACCEPT rules just before the first REJECT rule (or at the end if there is none).
 for rule in "-p tcp --dport 80" "-p tcp --dport 443" "-p udp --dport 443"; do
   # shellcheck disable=SC2086
-  iptables -C INPUT $rule -m state --state NEW -j ACCEPT 2>/dev/null || iptables -I INPUT 5 $rule -m state --state NEW -j ACCEPT
+  if ! iptables -C INPUT $rule -m state --state NEW -j ACCEPT 2>/dev/null; then
+    pos="$(iptables -L INPUT --line-numbers -n | awk '$2=="REJECT"{print $1; exit}')"
+    # shellcheck disable=SC2086
+    if [[ -n "$pos" ]]; then iptables -I INPUT "$pos" $rule -m state --state NEW -j ACCEPT
+    else iptables -A INPUT $rule -m state --state NEW -j ACCEPT; fi
+  fi
 done
 netfilter-persistent save || true
 echo "    Also add Ingress rules for TCP 80 and 443 to the VCN security list in the Oracle console."
@@ -60,6 +73,9 @@ SESSION_SECRET=$(openssl rand -base64 48 | tr -d '\n')
 TOKEN_ENCRYPTION_KEY=$(openssl rand -base64 32 | tr -d '\n')
 CRON_SECRET=$(openssl rand -hex 24)
 ADMIN_EMAILS=${ACME_EMAIL}
+# Invite-only: only ADMIN_EMAILS and ALLOWED_SIGNUP_EMAILS (comma-separated) can sign up.
+REGISTRATION_MODE=allowlist
+ALLOWED_SIGNUP_EMAILS=
 STORAGE_DRIVER=local
 MAX_UPLOAD_MB=1024
 USER_STORAGE_QUOTA_MB=10240
@@ -94,6 +110,7 @@ echo "==> Building and starting (the first build takes several minutes on a smal
 docker compose -f deploy/docker-compose.yml up -d --build
 
 echo
-echo "Done. Point an A record for ${DOMAIN} at this server's public IP (Cloudflare: 'DNS only', grey cloud)."
-echo "Then open https://${DOMAIN}, register, and you're the admin if your email matches ADMIN_EMAILS."
+echo "Done. Open https://${DOMAIN} and sign up with ${ACME_EMAIL} (the only address allowed to sign up)."
+echo "If no SMTP_URL is set yet, get your verification link with:"
+echo "  sudo docker compose -f ${ROOT}/deploy/docker-compose.yml logs app | grep -A3 'Subject: Verify'"
 echo "Optional free local AI:  see docs/FREE_ARCHITECTURE.md#local-ai"

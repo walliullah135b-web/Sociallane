@@ -125,3 +125,43 @@ describe("publishing with a missing file", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("invite-only registration (REGISTRATION_MODE=allowlist)", () => {
+  const register = async (email: string) => {
+    const { POST } = await import("@/app/api/auth/register/route");
+    const { NextRequest } = await import("next/server");
+    const req = new NextRequest("http://localhost:3000/api/auth/register", {
+      method: "POST",
+      headers: { origin: "http://localhost:3000", "content-type": "application/json", "x-forwarded-for": `10.0.0.${Math.floor(Math.random() * 250)}` },
+      body: JSON.stringify({ name: "Someone", email, password: "a-long-Passw0rd-for-tests!" }),
+    });
+    return POST(req, { params: Promise.resolve({}) });
+  };
+
+  it("refuses strangers, even as the very first account, without revealing whether accounts exist", async () => {
+    process.env.REGISTRATION_MODE = "allowlist";
+    process.env.ADMIN_EMAILS = "owner@example.org";
+    resetEnvCache();
+    const res = await register("stranger@example.org");
+    expect(res.status).toBe(403);
+    expect((await res.json()).error.message).toMatch(/invite-only/);
+    expect(await prisma.user.count()).toBe(0);
+
+    // Same answer for an address that already has an account but isn't on the list.
+    await makeUser().then((u) => prisma.user.update({ where: { id: u.id }, data: { email: "old@example.org" } }));
+    expect((await register("old@example.org")).status).toBe(403);
+  });
+
+  it("lets allow-listed addresses through the gate", async () => {
+    process.env.REGISTRATION_MODE = "allowlist";
+    process.env.ADMIN_EMAILS = "owner@example.org";
+    process.env.ALLOWED_SIGNUP_EMAILS = "Friend@Example.org, other@example.org";
+    resetEnvCache();
+    // Existing accounts take the no-session path, so this runs outside a browser request.
+    for (const email of ["owner@example.org", "friend@example.org"]) {
+      const u = await makeUser();
+      await prisma.user.update({ where: { id: u.id }, data: { email } });
+      expect((await register(email)).status).toBe(200);
+    }
+  });
+});

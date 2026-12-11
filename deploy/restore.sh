@@ -9,7 +9,7 @@ file="${1:?usage: restore.sh <backup file>}"
 tmp=""
 if [[ "$file" == *.gpg ]]; then
   tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
-  gpg --batch --decrypt ${BACKUP_PASSPHRASE_FILE:+--passphrase-file "$BACKUP_PASSPHRASE_FILE"} -o "$tmp" "$file"
+  gpg --batch --yes --decrypt ${BACKUP_PASSPHRASE_FILE:+--passphrase-file "$BACKUP_PASSPHRASE_FILE"} -o "$tmp" "$file"
   file="$tmp"
 fi
 read -r -p "This replaces ALL data in the SocialLane database. Type 'restore' to continue: " ok

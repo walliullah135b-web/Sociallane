@@ -8,6 +8,10 @@ import { sendVerificationEmail } from "@/lib/auth/tokens";
 import { sendEmail } from "@/lib/email";
 import { audit } from "@/lib/audit";
 import { isValidTimezone, DEFAULT_TZ } from "@/lib/time";
+import { env } from "@/lib/env";
+import { forbidden } from "@/lib/errors";
+
+const emailList = (v: string | undefined) => (v ?? "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
 
 const schema = z.object({
   name: z.string().trim().min(1, "Name is required").max(100),
@@ -20,6 +24,12 @@ export const POST = handler(async (req) => {
   const ip = clientIp(req);
   await rateLimit(`register:${ip}`, 10, 3600);
   const body = await parseJson(req, schema);
+  const admins = emailList(process.env.ADMIN_EMAILS);
+  // Invite-only servers: decided from configuration alone, so the answer reveals nothing about existing accounts.
+  if (env().REGISTRATION_MODE === "allowlist" && !admins.includes(body.email) && !emailList(env().ALLOWED_SIGNUP_EMAILS).includes(body.email)) {
+    await audit("auth.register_blocked", { ip });
+    throw forbidden("Sign-up on this server is invite-only. Ask the administrator to add your email address.");
+  }
   const existing = await prisma.user.findUnique({ where: { email: body.email } });
   if (existing) {
     // Don't reveal that the address is registered; tell the owner instead.
@@ -27,7 +37,6 @@ export const POST = handler(async (req) => {
     await audit("auth.register_existing", { userId: existing.id, ip });
     return { ok: true, verifyEmail: true };
   }
-  const admins = (process.env.ADMIN_EMAILS ?? "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
   const isFirst = (await prisma.user.count()) === 0;
   const user = await prisma.user.create({
     data: {
