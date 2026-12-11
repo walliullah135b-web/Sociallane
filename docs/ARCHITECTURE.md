@@ -7,7 +7,7 @@
     │ presigned PUT   │                                 │
     ▼                 ▼                                 │
  Object storage ◀── worker (separate process) ─────────┘
- (R2 / S3 / disk)     │  claims due posts and jobs with FOR UPDATE SKIP LOCKED
+ (VM disk / S3)       │  claims due posts and jobs with FOR UPDATE SKIP LOCKED
                       │  probes uploads with ffprobe, extracts frames/thumbnails
                       │  calls the AI provider, publishes via platform adapters
                       ▼
@@ -16,9 +16,9 @@
 
 - **Web** (`src/app`): Next.js App Router. Pages are React client views over a JSON API in `src/app/api`. Every API handler goes through `handler()` (`src/lib/http.ts`), which enforces the CSRF origin check, converts errors to safe JSON, and never leaks stack traces.
 - **Worker** (`src/worker`): an always-on Node process (`npm run worker`, or `dist/worker.mjs` in production). It ticks every `WORKER_POLL_MS` (15 s by default) and runs the publishing pass, background jobs (video probing, AI analysis), approval reminders, account health checks, metrics refresh and cleanup. Several workers can run at once.
-- **Storage** (`src/lib/storage`): S3-compatible (Cloudflare R2, S3, B2, MinIO) or local disk. Browsers upload directly to storage using short-lived presigned URLs, so large files never pass through the web server. Platforms that pull files (Instagram, Facebook) get a short-lived signed URL; platforms that take uploads (YouTube, TikTok, X) receive byte ranges streamed by the worker.
+- **Storage** (`src/lib/storage`): local disk (default; the $0 single-VM setup) or S3-compatible. With local disk, browsers upload in resumable chunks (32 MB by default) that the app joins on completion; uploads are refused when free disk would fall below a reserve, and files are deleted `VIDEO_RETENTION_DAYS` after their last post finished. With S3, browsers upload directly using short-lived presigned URLs. Platforms that pull files (Instagram, Facebook) get a short-lived signed URL; platforms that take uploads (YouTube, TikTok, X) receive byte ranges streamed by the worker.
 - **Platform adapters** (`src/lib/platforms`): one module per platform implementing the same interface (OAuth URLs, token exchange/refresh, `publish`, `checkStatus`, `metrics`, `revoke`). Each classifies errors as `TRANSIENT`, `RATE_LIMIT`, `AUTH`, `PERMANENT` or `UNKNOWN_OUTCOME`. Adapters are independent: an outage or revoked token on one platform never affects posts to the others.
-- **AI** (`src/lib/ai`): provider chosen by `AI_PROVIDER`. *anthropic* sends `AI_FRAME_COUNT` evenly spaced frames to Claude (default model `claude-opus-5-5`) with a JSON schema for structured output; *gemini* uploads the video to the Gemini Files API so the model sees motion and audio. Output is normalised: duplicates removed, spammy/generic hashtags dropped, counts enforced. The system prompt forbids clickbait and claims that aren't visible in the video.
+- **AI** (`src/lib/ai`): provider chosen by `AI_PROVIDER`, off by default. *ollama* sends a few small frames to a free local open-weights vision model on the same server; *openai* does the same against any OpenAI-compatible endpoint. *anthropic* sends `AI_FRAME_COUNT` evenly spaced frames to Claude (default model `claude-opus-5-5`) with a JSON schema for structured output; *gemini* uploads the video to the Gemini Files API so the model sees motion and audio. Output is normalised: duplicates removed, spammy/generic hashtags dropped, counts enforced. The system prompt forbids clickbait and claims that aren't visible in the video.
 
 ## Data model (main tables)
 

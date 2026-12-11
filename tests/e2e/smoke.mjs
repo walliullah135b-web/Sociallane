@@ -203,6 +203,47 @@ await check("video streams with HTTP range support", async () => {
   assert(r.status === 206, `got ${r.status}`);
   assert((await r.arrayBuffer()).byteLength === 100, "range length");
 });
+// A large clip that needs chunked upload. Run the server with LOCAL_UPLOAD_PART_MB=12 so each
+// chunk is bigger than Next.js's 10 MB middleware body buffer (regression test for truncation).
+const big = `${OUT}/big.mp4`;
+execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1080x1920:rate=30", "-f", "lavfi", "-i", "anoisesrc=d=8", "-t", "8", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "8", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", big]);
+const bigBytes = readFileSync(big);
+let bigId;
+await check(`chunked upload of a ${(bigBytes.length / 1048576).toFixed(1)} MB file through the app`, async () => {
+  const init = await A.req("/api/videos", { body: { filename: "big clip.mp4", size: bigBytes.length, contentType: "video/mp4" } });
+  assert(init.status === 200, init.text);
+  bigId = init.json.videoId;
+  const plan = init.json.plan;
+  assert(plan.mode === "multipart" && plan.parts.length >= 2, `expected multipart, got ${plan.mode} (${plan.parts?.length} parts); is LOCAL_UPLOAD_PART_MB=12 set?`);
+  const parts = [];
+  for (const part of [...plan.parts].reverse()) {
+    const chunk = bigBytes.subarray((part.partNumber - 1) * plan.partSize, part.partNumber * plan.partSize);
+    const u = new URL(part.url);
+    const r = await A.req(u.pathname + u.search, { method: "PUT", raw: chunk, headers: { "content-length": String(chunk.length) } });
+    assert(r.status === 200, `part ${part.partNumber}: ${r.status} ${r.text}`);
+    const etag = r.headers.get("etag");
+    assert(etag, "no ETag on part response");
+    parts.push({ partNumber: part.partNumber, etag });
+  }
+  const bad = await A.req(`/api/videos/${bigId}/upload?uploadId=wrongwrongwrong&part=1`, { method: "PUT", raw: Buffer.alloc(10), headers: { "content-length": "10" } });
+  assert(bad.status === 409, `foreign upload id accepted: ${bad.status}`);
+  const done = await A.req(`/api/videos/${bigId}/complete`, { body: { parts } });
+  assert(done.status === 200, done.text);
+  const v = await waitFor(async () => {
+    const r = await A.req(`/api/videos/${bigId}`);
+    return ["READY", "FAILED"].includes(r.json?.video?.status) && r.json.video;
+  }, 90_000, 1500);
+  assert(v.status === "READY" && v.width === 1080 && Math.round(v.durationSec) === 8, `status ${v.status} ${v.statusReason} ${v.width}`);
+  const dl = await fetch(`${BASE}/api/videos/${bigId}/stream?download=1`, { headers: { cookie: A.cookie } });
+  assert(/attachment/.test(dl.headers.get("content-disposition") ?? ""), "download not offered as attachment");
+  const got = Buffer.from(await dl.arrayBuffer());
+  assert(got.equals(bigBytes), `downloaded bytes differ (${got.length} vs ${bigBytes.length})`);
+});
+await check("strict health check reports the worker", async () => {
+  const r = await fetch(`${BASE}/api/health?strict=1`);
+  const j = await r.json();
+  assert(r.status === 200 && j.worker === "ok", `health ${r.status} ${JSON.stringify(j)}`);
+});
 await check("fake video (text renamed .mp4) is rejected", async () => {
   const fake = Buffer.from("this is not a video ".repeat(100));
   const init = await A.req("/api/videos", { body: { filename: "fake.mp4", size: fake.length, contentType: "video/mp4" } });
@@ -274,6 +315,26 @@ await check("desktop: login, dashboard, library, video page, calendar render", a
   await page.screenshot({ path: `${OUT}/desktop-video.png` });
   await page.goto(`${BASE}/calendar`);
   await page.screenshot({ path: `${OUT}/desktop-calendar.png` });
+  await ctx.close();
+});
+await check("browser upload uses resumable chunks; video page offers free manual X sharing", async () => {
+  const { ctx, page } = await loginContext({ viewport: { width: 1280, height: 900 } });
+  await page.goto(`${BASE}/upload`);
+  const parts = [];
+  page.on("request", (r) => r.method() === "PUT" && r.url().includes("part=") && parts.push(r.url()));
+  await page.locator('input[type="file"]').setInputFiles(big);
+  await page.getByText("Uploaded").first().waitFor({ timeout: 90_000 });
+  assert(parts.length >= 2, `expected chunked PUTs from the browser, saw ${parts.length}`);
+  await page.goto(`${BASE}/library/${bigId}`);
+  await page.getByRole("heading", { name: /Share on X manually/ }).waitFor();
+  // Don't contact X from tests: intercept the official intent URL and check it.
+  let intentUrl = "";
+  await ctx.route("https://x.com/**", (route) => ((intentUrl = route.request().url()), route.fulfill({ status: 200, body: "intercepted" })));
+  const [popup] = await Promise.all([ctx.waitForEvent("page"), page.getByRole("button", { name: /Open X compose window/ }).click()]);
+  await popup.waitForLoadState();
+  assert(/^https:\/\/x\.com\/intent\/tweet\?text=big(%20|\+)clip/.test(intentUrl), `intent url ${intentUrl}`);
+  await popup.close();
+  await page.screenshot({ path: `${OUT}/desktop-share-x.png` });
   await ctx.close();
 });
 await check("dark mode toggle persists", async () => {

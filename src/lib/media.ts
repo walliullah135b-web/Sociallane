@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { storage } from "./storage";
 
 /** Serves a stored object with HTTP Range support (needed for video seeking). */
-export async function serveObject(req: NextRequest, key: string, contentType: string, opts: { cacheSeconds?: number } = {}) {
+export async function serveObject(req: NextRequest, key: string, contentType: string, opts: { cacheSeconds?: number; downloadName?: string } = {}) {
   const head = await storage().head(key);
   if (!head) return new NextResponse("Not found", { status: 404 });
   const size = head.size;
@@ -13,7 +13,9 @@ export async function serveObject(req: NextRequest, key: string, contentType: st
     "accept-ranges": "bytes",
     "cache-control": `private, max-age=${opts.cacheSeconds ?? 0}`,
     "x-content-type-options": "nosniff",
-    "content-disposition": "inline",
+    "content-disposition": opts.downloadName
+      ? `attachment; filename="${opts.downloadName.replace(/[^\w.\- ]+/g, "_")}"; filename*=UTF-8''${encodeURIComponent(opts.downloadName)}`
+      : "inline",
   };
   const m = range?.match(/^bytes=(\d*)-(\d*)$/);
   if (m && (m[1] || m[2])) {
@@ -33,10 +35,10 @@ export async function serveObject(req: NextRequest, key: string, contentType: st
 }
 
 /** For S3 storage, redirect to a short-lived signed URL instead of proxying bytes. */
-export async function redirectOrServe(req: NextRequest, key: string, contentType: string, cacheSeconds = 0) {
+export async function redirectOrServe(req: NextRequest, key: string, contentType: string, cacheSeconds = 0, downloadName?: string) {
   if (storage().kind === "s3") {
     const url = await storage().readUrl(key, 3600, { contentType });
     return NextResponse.redirect(url, { status: 302, headers: { "cache-control": "private, max-age=300" } });
   }
-  return serveObject(req, key, contentType, { cacheSeconds });
+  return serveObject(req, key, contentType, { cacheSeconds, downloadName });
 }

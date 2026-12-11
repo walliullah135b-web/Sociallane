@@ -36,7 +36,33 @@ export type AiOutput = z.infer<typeof aiOutputSchema>;
 export interface AiProvider {
   name: string;
   model: string;
+  /** Small local models work better (and much faster on CPU) with fewer, smaller frames. */
+  maxFrames?: number;
+  frameWidth?: number;
   analyze(input: AiInput): Promise<AiOutput>;
+}
+
+/**
+ * Parse a model's JSON answer. Small open models sometimes wrap JSON in code fences
+ * or add a sentence around it, and may leave optional fields out.
+ */
+export function parseModelJson(text: string): AiOutput {
+  let t = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
+  const start = t.indexOf("{");
+  const end = t.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new Error("The AI model did not return JSON");
+  t = t.slice(start, end + 1);
+  const raw = JSON.parse(t) as Record<string, unknown>;
+  const arr = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : typeof v === "string" ? [v] : []);
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  return aiOutputSchema.parse({
+    summary: str(raw.summary) || str(raw.description) || "No summary provided",
+    titles: arr(raw.titles),
+    captions: arr(raw.captions),
+    hashtags: arr(raw.hashtags),
+    description: str(raw.description),
+    platform: typeof raw.platform === "object" && raw.platform ? raw.platform : undefined,
+  });
 }
 
 /** JSON Schema used for structured output (kept simple for broad provider support). */

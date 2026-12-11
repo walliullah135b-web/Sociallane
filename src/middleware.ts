@@ -60,6 +60,8 @@ export function middleware(req: NextRequest) {
   return res;
 }
 
+// API routes are excluded: middleware does nothing for them, and running it would make
+// Next.js buffer (and cut off at 10 MB) request bodies such as video upload chunks.
 export const config = {
-  matcher: [{ source: "/((?!_next/static|_next/image|favicon.ico|icon.svg).*)", missing: [{ type: "header", key: "next-router-prefetch" }] }],
+  matcher: [{ source: "/((?!api/|_next/static|_next/image|favicon.ico|icon.svg).*)", missing: [{ type: "header", key: "next-router-prefetch" }] }],
 };

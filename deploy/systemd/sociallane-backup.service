@@ -1,0 +1,12 @@
+[Unit]
+Description=SocialLane database backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=__ROOT__
+EnvironmentFile=-/etc/sociallane/backup.env
+ExecStart=/usr/bin/env bash __ROOT__/deploy/backup.sh
+Nice=10
+IOSchedulingClass=idle

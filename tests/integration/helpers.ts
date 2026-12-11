@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import type { Platform } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { encryptSecret } from "@/lib/crypto";
+import { storage } from "@/lib/storage";
 import type { PlatformAdapter, PublishContext, PublishOutcome } from "@/lib/platforms/types";
 
 let migrated = false;
@@ -46,7 +47,7 @@ export async function makeAccount(userId: string, platform: Platform = "INSTAGRA
 
 export async function makeVideo(userId: string, over: Record<string, unknown> = {}) {
   n++;
-  return prisma.video.create({
+  const video = await prisma.video.create({
     data: {
       userId,
       title: `Video ${n}`,
@@ -63,6 +64,9 @@ export async function makeVideo(userId: string, over: Record<string, unknown> = 
       ...over,
     },
   });
+  // The publishing engine checks that the file exists before publishing.
+  if (video.storageKey) await storage().put(video.storageKey, Buffer.from("test video bytes"), "video/mp4");
+  return video;
 }
 
 export async function makePost(userId: string, videoId: string, accountId: string, platform: Platform, over: Record<string, unknown> = {}) {

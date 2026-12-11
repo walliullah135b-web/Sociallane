@@ -12,7 +12,9 @@ export type NotificationType =
   | "post_upcoming"
   | "platform_error"
   | "safety_warning"
-  | "ai_ready";
+  | "ai_ready"
+  | "storage_cleanup"
+  | "disk_low";
 
 // Types important enough to email (when the user has email notifications on).
 const EMAIL_TYPES = new Set<NotificationType>([

@@ -8,6 +8,7 @@ import { useApi } from "@/components/hooks";
 import { useToast } from "@/components/toast";
 import { useUser } from "@/components/user-context";
 import { AiPanel } from "@/components/ai-panel";
+import { ShareOnX } from "@/components/share-x";
 import { Composer, EditPostModal, useAccounts } from "@/components/post-editor";
 import { PostActions } from "@/components/post-actions";
 import { uploadVideo } from "@/components/uploader";
@@ -128,6 +129,9 @@ export function VideoDetail({ id }: { id: string }) {
           {failedReason && <Alert tone="red" title="Processing failed">{failedReason}</Alert>}
           {video.status === "PROCESSING" && <Alert tone="blue">Checking the video and creating a thumbnail…</Alert>}
           <Card title="Platform compatibility"><SpecCheck video={video} />{video.status !== "READY" && <p className="text-sm muted">Available after processing.</p>}</Card>
+          {video.status === "READY" && (
+            <ShareOnX videoId={id} defaultText={[video.preferredCaption || video.preferredTitle || video.title || "", (video.preferredHashtags ?? []).join(" ")].filter(Boolean).join("\n\n")} />
+          )}
         </div>
 
         <div className="space-y-4">

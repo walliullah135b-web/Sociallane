@@ -1,9 +1,23 @@
+# Automatic HTTPS with free Let's Encrypt certificates (renewed automatically).
+{
+	email {$ACME_EMAIL}
+}
+
 {$DOMAIN} {
 	encode zstd gzip
+	# Uploads arrive in chunks of LOCAL_UPLOAD_PART_MB (default 32 MB), so requests stay small.
 	request_body {
-		max_size 5GB
+		max_size 100MB
 	}
-	reverse_proxy web:3000 {
-		header_up X-Forwarded-Proto {scheme}
+	reverse_proxy app:3000 {
+		# Long uploads/downloads on slow connections
+		transport http {
+			read_timeout 15m
+			write_timeout 15m
+		}
+	}
+	log {
+		output stdout
+		format console
 	}
 }

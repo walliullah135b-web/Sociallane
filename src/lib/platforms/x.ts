@@ -27,7 +27,7 @@ const classify: Classifier = (status, data, headers) => {
 
 function creds() {
   const { X_CLIENT_ID, X_CLIENT_SECRET } = env();
-  if (!X_CLIENT_ID) throw permanent("X integration is not configured");
+  if (!X_CLIENT_ID || env().X_ENABLE_PAID_API !== "true") throw permanent("X integration is not enabled on this server (X's API is paid; see docs/PLATFORMS.md)");
   return { id: X_CLIENT_ID, secret: X_CLIENT_SECRET };
 }
 
@@ -50,8 +50,9 @@ export const x: PlatformAdapter = {
     "X API access is pay-per-use: you buy credits and each post is charged (about $0.015 per post at the time of writing; posts with links cost more). There is no reliable free tier for new developers.",
     "Video limits for standard accounts: up to 140 seconds, 512 MB, MP4/MOV. Longer videos need X Premium.",
     "Reading engagement metrics also costs credits, so SocialLane only fetches X metrics when you ask for them.",
+    "Because of this cost, the server administrator must set X_ENABLE_PAID_API=true to switch the integration on. Without it, use “Share on X manually”, which opens X’s own compose window with your text prefilled (free, but you post it yourself and attach the video yourself).",
   ],
-  isConfigured: () => Boolean(env().X_CLIENT_ID),
+  isConfigured: () => env().X_ENABLE_PAID_API === "true" && Boolean(env().X_CLIENT_ID),
   scopes: () => ["tweet.read", "tweet.write", "users.read", "media.write", "offline.access"],
 
   authorizeUrl({ state, codeChallenge, redirectUri }) {

@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/db";
 import { handler } from "@/lib/http";
 import { requireUser } from "@/lib/auth/session";
+import { env } from "@/lib/env";
+import { diskStatus } from "@/lib/storage/disk";
 
 /** Admin-only, aggregate operational data. Admins cannot read other users' content or tokens. */
 export const GET = handler(async () => {
@@ -14,5 +16,6 @@ export const GET = handler(async () => {
     prisma.job.count({ where: { status: "FAILED", updatedAt: { gt: since } } }),
     prisma.workerHeartbeat.findMany({ orderBy: { lastBeatAt: "desc" }, take: 5 }),
   ]);
-  return { users, verified, posts, failed24h, jobsFailed, workers: heartbeat };
+  const disk = env().STORAGE_DRIVER === "local" ? await diskStatus().catch(() => null) : null;
+  return { users, verified, posts, failed24h, jobsFailed, workers: heartbeat, disk, retentionDays: env().VIDEO_RETENTION_DAYS };
 });

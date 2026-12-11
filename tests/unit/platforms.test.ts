@@ -5,7 +5,7 @@ import { resetEnvCache } from "@/lib/env";
 beforeAll(() => {
   Object.assign(process.env, {
     GOOGLE_CLIENT_ID: "g", GOOGLE_CLIENT_SECRET: "gs", META_APP_ID: "m", META_APP_SECRET: "ms",
-    INSTAGRAM_APP_ID: "i", INSTAGRAM_APP_SECRET: "is", TIKTOK_CLIENT_KEY: "t", TIKTOK_CLIENT_SECRET: "ts", X_CLIENT_ID: "x", X_CLIENT_SECRET: "xs",
+    INSTAGRAM_APP_ID: "i", INSTAGRAM_APP_SECRET: "is", TIKTOK_CLIENT_KEY: "t", TIKTOK_CLIENT_SECRET: "ts", X_CLIENT_ID: "x", X_CLIENT_SECRET: "xs", X_ENABLE_PAID_API: "true",
   });
   resetEnvCache();
 });

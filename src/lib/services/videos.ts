@@ -12,6 +12,20 @@ import { ALLOWED_UPLOAD_EXTENSIONS, ALLOWED_UPLOAD_MIME } from "../video/specs";
 import { extractFrame, probe, sha256File } from "../video/ffmpeg";
 import { aiProvider, normalizeOutput } from "../ai";
 import { notify } from "../notifications";
+import { assertDiskSpaceFor } from "../storage/disk";
+
+/**
+ * Path of the video on local disk for ffmpeg. With local storage the stored file is
+ * used directly (no copy: disk space on a free VM is precious); otherwise it is
+ * downloaded into the job's temporary directory.
+ */
+async function workingCopy(key: string, dir: string, ext: string) {
+  const s = storage();
+  if (s.localPath) return s.localPath(key);
+  const file = path.join(dir, `video${ext || ".mp4"}`);
+  await s.downloadToFile(key, file);
+  return file;
+}
 
 export const initUploadSchema = z.object({
   filename: z.string().min(1).max(255),
@@ -39,6 +53,7 @@ export async function initUpload(userId: string, input: z.infer<typeof initUploa
   if (!(ALLOWED_UPLOAD_MIME as readonly string[]).includes(mime)) throw badRequest(`Unsupported content type ${input.contentType}`);
   if (input.size > env().MAX_UPLOAD_MB * 1024 * 1024) throw badRequest(`File is larger than the ${env().MAX_UPLOAD_MB} MB upload limit`);
 
+  await assertDiskSpaceFor(input.size);
   const used = await prisma.video.aggregate({ where: { userId, deletedAt: null }, _sum: { sizeBytes: true } });
   if (Number(used._sum.sizeBytes ?? 0) + input.size > quotaBytes())
     throw badRequest(`Storage quota exceeded (${Math.round(quotaBytes() / 1024 ** 3)} GB). Delete unused videos first.`);
@@ -170,8 +185,7 @@ export async function probeVideoJob(videoId: string) {
   if (!video || video.deletedAt || video.status !== "PROCESSING") return;
   const dir = await mkdtemp(path.join(tmpdir(), "sl-probe-"));
   try {
-    const file = path.join(dir, `video${path.extname(video.originalFilename) || ".mp4"}`);
-    await storage().downloadToFile(video.storageKey, file);
+    const file = await workingCopy(video.storageKey, dir, path.extname(video.originalFilename));
     let meta;
     try {
       meta = await probe(file);
@@ -219,7 +233,7 @@ export const AI_DAILY_LIMIT = () => Number(process.env.AI_DAILY_LIMIT_PER_USER ?
 
 export async function requestAnalysis(userId: string, videoId: string, notes?: string) {
   const video = await getOwnedVideo(userId, videoId);
-  if (!aiProvider()) throw badRequest("AI analysis is not configured on this server (set AI_PROVIDER and an API key).");
+  if (!aiProvider()) throw badRequest("AI suggestions are switched off on this server. You can still write titles and captions yourself (the administrator can enable a free local AI model: see docs/FREE_ARCHITECTURE.md).");
   if (video.status !== "READY") throw conflict("The video is still processing");
   const today = new Date(Date.now() - 24 * 3600_000);
   const used = await prisma.aiSuggestion.count({ where: { userId, createdAt: { gt: today } } });
@@ -236,15 +250,14 @@ export async function analyzeVideoJob(videoId: string, notes?: string | null) {
   await prisma.video.update({ where: { id: videoId }, data: { aiStatus: "RUNNING", aiError: null } });
   const dir = await mkdtemp(path.join(tmpdir(), "sl-ai-"));
   try {
-    const file = path.join(dir, `video${path.extname(video.originalFilename) || ".mp4"}`);
-    await storage().downloadToFile(video.storageKey, file);
+    const file = await workingCopy(video.storageKey, dir, path.extname(video.originalFilename));
     const dur = video.durationSec ?? 1;
-    const n = env().AI_FRAME_COUNT;
+    const n = Math.min(env().AI_FRAME_COUNT, provider.maxFrames ?? 16);
     const framePaths = [];
     for (let i = 0; i < n; i++) {
       const atSec = Math.min(dur - 0.05, (dur * (i + 0.5)) / n);
       const p = path.join(dir, `f${i}.jpg`);
-      await extractFrame(file, Math.max(0, atSec), p, 768);
+      await extractFrame(file, Math.max(0, atSec), p, provider.frameWidth ?? 768);
       framePaths.push({ path: p, atSec });
     }
     const previous = await prisma.aiSuggestion.findMany({ where: { videoId }, orderBy: { createdAt: "desc" }, take: 3, select: { titles: true } });

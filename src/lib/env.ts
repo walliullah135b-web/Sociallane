@@ -25,14 +25,26 @@ const schema = z.object({
   S3_SECRET_ACCESS_KEY: z.string().optional(),
   S3_FORCE_PATH_STYLE: z.string().optional(),
   MAX_UPLOAD_MB: z.coerce.number().int().positive().default(2048),
+  // Local storage safety (the $0 single-VM setup keeps videos on the VM's disk)
+  LOCAL_UPLOAD_PART_MB: z.coerce.number().int().min(5).max(90).default(32),
+  MIN_FREE_DISK_MB: z.coerce.number().int().min(0).default(4096),
+  STORAGE_TOTAL_LIMIT_GB: z.coerce.number().positive().optional(),
+  // Delete a video's file this many days after its last scheduled post finished (0 = keep forever).
+  VIDEO_RETENTION_DAYS: z.coerce.number().int().min(0).default(30),
 
   // Email
   SMTP_URL: z.string().optional(),
   EMAIL_FROM: z.string().default("SocialLane <no-reply@localhost>"),
 
   // AI
-  AI_PROVIDER: z.enum(["anthropic", "gemini", "none"]).default("none"),
+  // ollama = free local open-source model on your own server (no API key, no per-use cost)
+  // openai = any OpenAI-compatible endpoint you choose (e.g. a self-hosted server, or a provider with your own key)
+  AI_PROVIDER: z.enum(["ollama", "openai", "anthropic", "gemini", "none"]).default("none"),
   AI_MODEL: z.string().optional(),
+  AI_TIMEOUT_SEC: z.coerce.number().int().min(30).max(1800).default(900),
+  OLLAMA_URL: z.string().url().default("http://127.0.0.1:11434"),
+  OPENAI_BASE_URL: z.string().url().optional(),
+  OPENAI_API_KEY: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
   AI_FRAME_COUNT: z.coerce.number().int().min(2).max(16).default(8),
@@ -49,6 +61,9 @@ const schema = z.object({
   TIKTOK_CLIENT_SECRET: z.string().optional(),
   X_CLIENT_ID: z.string().optional(),
   X_CLIENT_SECRET: z.string().optional(),
+  // X has no free API tier for new developers: every post is billed to your X developer account.
+  // The X integration stays switched off unless this is explicitly "true".
+  X_ENABLE_PAID_API: z.enum(["true", "false"]).default("false"),
 
   // Worker
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),

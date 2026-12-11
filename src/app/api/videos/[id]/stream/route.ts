@@ -8,7 +8,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   try {
     const { user } = await requireUser();
     const video = await getOwnedVideo(user.id, (await params).id);
-    return redirectOrServe(req, video.storageKey, video.mimeType);
+    const download = req.nextUrl.searchParams.get("download") === "1";
+    return redirectOrServe(req, video.storageKey, video.mimeType, 0, download ? video.originalFilename : undefined);
   } catch (err) {
     return errorResponse(err);
   }

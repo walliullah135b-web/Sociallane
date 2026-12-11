@@ -42,7 +42,10 @@ Figures below were checked in December 2026. Platforms change them, so check the
 - **Upload:** `FILE_UPLOAD` with chunks (up to 64 MB in one chunk, otherwise 10 MB chunks), then status polling until `PUBLISH_COMPLETE`.
 - Docs: https://developers.tiktok.com/doc/content-posting-api-get-started · https://developers.tiktok.com/doc/content-sharing-guidelines
 
-## X (X API v2)
+## X (X API v2): off by default because it is paid
+
+- **Default:** disabled. X's API has no free tier for new developers, so SocialLane won't use it unless the administrator sets `X_ENABLE_PAID_API=true` **and** adds `X_CLIENT_ID`/`X_CLIENT_SECRET`.
+- **Free alternative:** "Share on X manually" on each video page. It downloads the video and opens X's official compose window ([Web Intent](https://developer.x.com/en/docs/x-for-websites/tweet-button/guides/web-intent)) with your text filled in. You attach the video and post. SocialLane doesn't automate X's website and can't confirm or track these posts.
 
 - **Auth:** OAuth 2.0 with PKCE, confidential client. Scopes `tweet.read tweet.write users.read media.write offline.access`. Refresh tokens rotate on every refresh. SocialLane stores the new one atomically.
 - **Cost:** the X API is **pay-per-use**. The developer account owner buys credits and each post is charged (about **$0.015 per post** at the time of writing; posts with links cost more). There's effectively no free tier for new developers. Reading metrics also costs credits, so SocialLane fetches X metrics only when you click refresh.

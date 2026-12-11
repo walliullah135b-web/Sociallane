@@ -78,6 +78,8 @@ export async function preflight(post: FullPost, now = new Date()): Promise<PreCh
   if (acc.status !== "ACTIVE") return { action: "pause", reason: `Account is ${acc.status.toLowerCase().replace("_", " ")}${acc.statusReason ? `: ${acc.statusReason}` : ""}` };
   if (video.status === "PROCESSING" || video.status === "UPLOADING") return { action: "defer", until: new Date(now.getTime() + 5 * 60_000), reason: "Video is still being processed" };
   if (video.status !== "READY") return { action: "fail", reason: `Video is not usable: ${video.statusReason ?? video.status}` };
+  if (video.deletedAt || !(await storage().head(video.storageKey)))
+    return { action: "fail", reason: "The video file is missing from storage (deleted, or not included in a server restore). Upload the video again and create a new post." };
   if (post.attempts === 0 && now.getTime() - post.scheduledAt.getTime() > missedGraceMs())
     return {
       action: "pause",

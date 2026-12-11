@@ -14,11 +14,11 @@ Upload a video once, get honest AI-written titles and captions from the footage 
 | Area | What you get |
 |---|---|
 | Accounts | Register, login/logout, email verification, password reset, sessions (idle + absolute timeout), lockout after repeated failures, profile & settings, data export, account deletion |
-| Videos | Drag-and-drop multi-file upload straight to storage (resumable multipart for large files), server-side validation with ffprobe (real container/codec, duration, resolution, aspect), thumbnails, preview with streaming, rename, replace, delete, folders, search/filter/sort, bulk select |
-| AI | 5 titles, 3 captions, hashtags, description and per-platform texts from frames of the actual video (Anthropic Claude) or the video itself (Google Gemini). Regenerate, edit, save a preferred version. Anti-clickbait prompt and output cleanup |
+| Videos | Drag-and-drop multi-file upload in resumable 32 MB chunks, disk-space guard, quotas and automatic retention, server-side validation with ffprobe (real container/codec, duration, resolution, aspect), thumbnails, preview with streaming, rename, replace, delete, folders, search/filter/sort, bulk select |
+| AI | 5 titles, 3 captions, hashtags, description and per-platform texts from frames of the actual video, using a free local open-weights model (Ollama) or, optionally, a hosted provider with your own key (OpenAI-compatible, Anthropic Claude, Google Gemini). Off by default; everything works without it. Regenerate, edit, save a preferred version. Anti-clickbait prompt and output cleanup |
 | Scheduling | Per-platform date/time in your timezone (default Asia/Karachi), stored as UTC. Edit, reschedule, cancel, pause/resume, drafts, templates, bulk scheduler for a month or more |
 | Calendar | Month / week / day views, drag-and-drop rescheduling, platform and status filters, conflict highlighting, mobile layout |
-| Platform options | YouTube visibility/audience/category/tags/thumbnail/synthetic media; TikTok creator info, privacy (no default), interaction toggles, commercial disclosure, music consent; Instagram Reels feed sharing; Facebook Pages; X |
+| Platform options | YouTube visibility/audience/category/tags/thumbnail/synthetic media; TikTok creator info, privacy (no default), interaction toggles, commercial disclosure, music consent; Instagram Reels feed sharing; Facebook Pages; X (paid API, opt-in) or free manual sharing via X's own compose window |
 | Queue | Draft → Awaiting approval → Scheduled → Processing → Publishing → Published / Failed / Cancelled / Paused. Exponential backoff with jitter, attempt limits, permanent-error detection, idempotency, logs, manual retry/cancel |
 | Notifications | In-app bell and page, optional email for important events |
 | Analytics | Publishing history and platform-reported metrics only (views/likes/comments/shares where the API provides them). Nothing is estimated |
@@ -42,18 +42,21 @@ With `SMTP_URL` empty, verification and reset emails are printed in the web serv
 
 To connect platforms, create developer apps and add their keys: see **[docs/OAUTH_SETUP.md](docs/OAUTH_SETUP.md)**.
 
-## Deploying publicly
+## Deploying publicly for $0
 
-See **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**. Recommended low-cost setup:
+SocialLane is designed to run **entirely free**, on one Oracle Cloud *Always Free* VM:
+- website, 24/7 publishing worker, Postgres, video storage and HTTPS all on the VM;
+- code on GitHub, DNS on Cloudflare's free plan or a free DuckDNS subdomain;
+- optional free local AI.
 
-| Piece | Service | Cost |
-|---|---|---|
-| Web + worker (one Docker container) | Render "Starter" web service | ~$7/month |
-| PostgreSQL | Supabase Free | $0 (500 MB) |
-| Video storage | Cloudflare R2 | $0 up to 10 GB, then $0.015/GB-month, no egress fees |
-| Email | Brevo or Resend free tier | $0 at low volume |
+```bash
+sudo git clone <your-repo-url> /opt/sociallane && cd /opt/sociallane
+sudo bash deploy/setup-vm.sh your.domain.example you@example.com
+```
 
-A fully $0 option is a VPS on Oracle Cloud's Always Free tier with `deploy/docker-compose.yml`. Full cost breakdown and free-tier limits: **[docs/COSTS.md](docs/COSTS.md)**.
+- **[docs/FREE_ARCHITECTURE.md](docs/FREE_ARCHITECTURE.md):** the $0 design, exact free-tier limits, storage/bandwidth, capacity, risks, and what to do if Oracle reclaims the server.
+- **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md):** step-by-step setup, backups, monitoring.
+- **[docs/COSTS.md](docs/COSTS.md):** what's free, and the opt-in services that would cost money. All of them are off by default, including X's paid API.
 
 ## Documentation
 
@@ -61,7 +64,8 @@ A fully $0 option is a VPS on Oracle Cloud's Always Free tier with `deploy/docke
 - [docs/WORKER.md](docs/WORKER.md): queue, retries, leases, crash recovery, running the worker
 - [docs/PLATFORMS.md](docs/PLATFORMS.md): per-platform requirements, limits, app review
 - [docs/OAUTH_SETUP.md](docs/OAUTH_SETUP.md): creating developer apps and redirect URIs
-- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): Render, VPS, environment variables, storage CORS
+- [docs/FREE_ARCHITECTURE.md](docs/FREE_ARCHITECTURE.md): the $0 single-VM architecture, limits and risks
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): setting up the free VM, backups, monitoring
 - [docs/SECURITY.md](docs/SECURITY.md): threat model and controls
 - [docs/API.md](docs/API.md): HTTP API reference
 - [docs/COSTS.md](docs/COSTS.md): what it costs to run

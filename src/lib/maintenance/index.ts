@@ -7,6 +7,87 @@ import { getFreshAccessToken, markNeedsReauth } from "../services/accounts";
 import { PublishError } from "../publishing/errors";
 import { cleanupRateLimits } from "../ratelimit";
 import { formatInTz } from "../time";
+import { env } from "../env";
+import { diskStatus } from "../storage/disk";
+import { readdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+const ACTIVE_POST_STATUSES = ["DRAFT", "AWAITING_APPROVAL", "SCHEDULED", "PROCESSING", "PUBLISHING", "PAUSED"] as const;
+
+/**
+ * Retention for the single-VM setup: once every post that uses a video has finished
+ * (published, failed or cancelled) more than VIDEO_RETENTION_DAYS ago, the video file
+ * and thumbnail are deleted to free disk space. The record, post history, links and
+ * analytics are kept. Videos that were never scheduled are left alone.
+ */
+export async function applyRetention(now = new Date()) {
+  const days = env().VIDEO_RETENTION_DAYS;
+  if (!days) return 0;
+  const cutoff = new Date(now.getTime() - days * 24 * 3600_000);
+  const candidates = await prisma.video.findMany({
+    where: {
+      deletedAt: null,
+      status: { in: ["READY", "FAILED"] },
+      posts: { some: {}, none: { OR: [{ status: { in: [...ACTIVE_POST_STATUSES] } }, { updatedAt: { gte: cutoff } }] } },
+    },
+    select: { id: true, userId: true, title: true, storageKey: true, thumbnailKey: true, pendingStorageKey: true },
+    take: 200,
+  });
+  const perUser = new Map<string, number>();
+  for (const v of candidates) {
+    // Claim first, so a concurrent edit (e.g. a new post) can't race with the delete.
+    const claimed = await prisma.video.updateMany({
+      where: { id: v.id, deletedAt: null, posts: { none: { status: { in: [...ACTIVE_POST_STATUSES] } } } },
+      data: { deletedAt: now, statusReason: `File removed automatically ${days} days after its last post (storage retention)` },
+    });
+    if (!claimed.count) continue;
+    for (const key of [v.storageKey, v.thumbnailKey, v.pendingStorageKey]) if (key) await storage().delete(key).catch(() => {});
+    await prisma.auditLog.create({ data: { userId: v.userId, action: "video.retention_deleted", targetType: "video", targetId: v.id, meta: { days } } });
+    perUser.set(v.userId, (perUser.get(v.userId) ?? 0) + 1);
+  }
+  for (const [userId, count] of perUser)
+    await notify(userId, {
+      type: "storage_cleanup",
+      title: "Old video files removed",
+      body: `${count} video file${count === 1 ? " was" : "s were"} deleted because all their posts finished more than ${days} days ago. Post history and analytics are kept.`,
+      link: "/library",
+      dedupeKey: `retention:${userId}:${now.toISOString().slice(0, 10)}`,
+    });
+  return candidates.length;
+}
+
+/** Remove temporary files left behind by crashed jobs or abandoned chunked uploads. */
+export async function cleanupTempFiles(now = new Date()) {
+  const olderThan = (ms: number) => now.getTime() - ms;
+  const sweep = async (dir: string, match: (name: string) => boolean, ageMs: number) => {
+    const names = await readdir(dir).catch(() => [] as string[]);
+    for (const name of names.filter(match)) {
+      const p = path.join(dir, name);
+      const st = await stat(p).catch(() => null);
+      if (st && st.mtimeMs < olderThan(ageMs)) await rm(p, { recursive: true, force: true }).catch(() => {});
+    }
+  };
+  await sweep(tmpdir(), (n) => /^sl-(probe|ai|pub)-/.test(n), 24 * 3600_000);
+  if (env().STORAGE_DRIVER === "local") await sweep(path.join(path.resolve(env().LOCAL_STORAGE_DIR), ".parts"), () => true, 48 * 3600_000);
+}
+
+/** Warn administrators before the disk fills up (uploads are refused below the reserve). */
+export async function checkDisk(now = new Date()) {
+  if (env().STORAGE_DRIVER !== "local") return;
+  const d = await diskStatus();
+  if (d.freeBytes > d.reserveBytes * 2) return;
+  const admins = await prisma.user.findMany({ where: { role: "ADMIN" }, select: { id: true } });
+  const gb = (b: number) => (b / 1024 **3).toFixed(1);
+  for (const a of admins)
+    await notify(a.id, {
+      type: "disk_low",
+      title: "Server disk space is low",
+      body: `${gb(d.freeBytes)} GB free of ${gb(d.totalBytes)} GB. Uploads stop when less than ${gb(d.reserveBytes)} GB is free.`,
+      link: "/admin",
+      dedupeKey: `disk-low:${now.toISOString().slice(0, 10)}`,
+    });
+}
 
 /** Remind users about posts going out soon, and about posts due soon that still need approval. */
 export async function sendReminders(now = new Date()) {
@@ -132,6 +213,10 @@ export async function cleanup(now = new Date()) {
     await storage().abortUpload(v.storageKey, v.uploadId ?? undefined).catch(() => {});
     await prisma.video.delete({ where: { id: v.id } }).catch(() => {});
   }
+  await applyRetention(now).catch((err) => console.error("[cleanup] retention failed", err));
+  await cleanupTempFiles(now).catch(() => {});
+  await checkDisk(now).catch((err) => console.error("[cleanup] disk check failed", err));
+
   const pendingReplacements = await prisma.video.findMany({ where: { pendingStorageKey: { not: null }, updatedAt: { lt: new Date(now.getTime() - 24 * 3600_000) } }, take: 100 });
   for (const v of pendingReplacements) {
     await storage().abortUpload(v.pendingStorageKey!, v.uploadId ?? undefined).catch(() => {});
