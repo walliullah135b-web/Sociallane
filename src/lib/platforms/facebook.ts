@@ -3,7 +3,7 @@ import { composeBody } from "../safety/content";
 import { permanent, PublishError } from "../publishing/errors";
 import { form, platformFetch } from "./http";
 import { graphVersion, metaClassify } from "./meta";
-import type { PlatformAdapter } from "./types";
+import type { PlatformAdapter, PublishContext } from "./types";
 
 /**
  * Facebook Pages video publishing via the official Graph API.
@@ -29,7 +29,7 @@ export const facebook: PlatformAdapter = {
     "A Meta developer app (Business type) with Facebook Login.",
     "Permissions pages_show_list, pages_read_engagement and pages_manage_posts. Using them for people who aren't app admins, developers or testers requires App Review and Business Verification.",
     "You can publish only to Facebook Pages you manage, not to personal profiles (Meta removed that API).",
-    "Meta downloads the video from a short-lived private link, so your storage must be reachable over HTTPS.",
+    "Server: Meta downloads the video from a short-lived private link, so your storage must be reachable over HTTPS. Mac app: videos are uploaded directly and posted as Reels (vertical 9:16, 3 to 90 seconds).",
   ],
   isConfigured: () => Boolean(env().META_APP_ID && env().META_APP_SECRET),
   scopes: () => ["pages_show_list", "pages_read_engagement", "pages_manage_posts"],
@@ -72,6 +72,8 @@ export const facebook: PlatformAdapter = {
 
   async publish(ctx) {
     if (ctx.state.fbVideoId) return this.checkStatus(ctx, ctx.state.fbVideoId as string);
+    // The Mac app has no public link Meta could download from: send the file itself as a Reel.
+    if (process.env.SOCIALLANE_DESKTOP === "1" || ctx.state.fbReelId) return publishReel(ctx);
     if (ctx.state.finalCallStartedAt)
       throw new PublishError("UNKNOWN_OUTCOME", "A previous attempt to post this video to Facebook did not complete cleanly. Check the Page before retrying.");
     const fileUrl = await ctx.publicVideoUrl(6 * 3600);
@@ -128,3 +130,75 @@ export const facebook: PlatformAdapter = {
   },
 };
 
+
+/** Facebook Reels requirements (Meta): vertical 9:16 video, 3 to 90 seconds. */
+export function reelEligible(v: { width: number | null; height: number | null; durationSec: number | null }) {
+  if (!v.width || !v.height || v.durationSec == null) return false;
+  const ratio = v.width / v.height;
+  return Math.abs(ratio - 9 / 16) < 0.02 && v.durationSec >= 3 && v.durationSec <= 90 && v.width >= 540;
+}
+
+const REEL_CHUNK = 32 * 1024 * 1024;
+
+/**
+ * Page Reel with the file uploaded directly (no public URL needed):
+ *   1. POST /{page-id}/video_reels upload_phase=start  → video_id
+ *   2. POST https://rupload.facebook.com/video-upload/{version}/{video_id} with the bytes
+ *      (headers Authorization: OAuth <page token>, offset, file_size)
+ *   3. POST /{page-id}/video_reels upload_phase=finish video_state=PUBLISHED  → publishes
+ * Each step is checkpointed so a restart resumes instead of posting twice.
+ */
+async function publishReel(ctx: PublishContext) {
+  const v = ctx.video;
+  if (!reelEligible(v))
+    throw permanent(
+      "On SocialLane for Mac, Facebook videos are posted as Reels, which must be vertical (9:16) and 3 to 90 seconds long. This video doesn't fit; use a vertical cut or post it from Facebook directly.",
+      "fb_reel_format",
+    );
+  const token = ctx.account.accessToken;
+  const page = ctx.account.externalId;
+  let id = ctx.state.fbReelId as string | undefined;
+  if (!id) {
+    const r = await platformFetch(`${G()}/${page}/video_reels`, { label: "Facebook reel start", method: "POST", body: form({ upload_phase: "start", access_token: token }), classify });
+    id = String(r.data.video_id);
+    await ctx.saveState({ fbReelId: id, fbReelOffset: 0 });
+  }
+  if (!ctx.state.fbReelUploaded) {
+    let offset = Number(ctx.state.fbReelOffset ?? 0);
+    while (offset < v.sizeBytes) {
+      const end = Math.min(offset + REEL_CHUNK, v.sizeBytes) - 1;
+      const bytes = await ctx.readRange(offset, end);
+      await platformFetch(`https://rupload.facebook.com/video-upload/${graphVersion()}/${id}`, {
+        label: "Facebook reel upload",
+        method: "POST",
+        headers: { authorization: `OAuth ${token}`, offset: String(offset), file_size: String(v.sizeBytes), "content-type": "application/octet-stream" },
+        body: new Uint8Array(bytes),
+        classify,
+        timeoutMs: 300_000,
+      });
+      offset = end + 1;
+      await ctx.saveState({ fbReelOffset: offset });
+    }
+    await ctx.saveState({ fbReelUploaded: true });
+    await ctx.log("uploaded", `Uploaded ${v.sizeBytes} bytes to Facebook`);
+  }
+  if (ctx.state.finalCallStartedAt)
+    throw new PublishError("UNKNOWN_OUTCOME", "A previous attempt to publish this Reel did not complete cleanly. Check the Page before retrying.");
+  await ctx.saveState({ finalCallStartedAt: new Date().toISOString() });
+  try {
+    await platformFetch(`${G()}/${page}/video_reels`, {
+      label: "Facebook reel publish",
+      method: "POST",
+      body: form({ upload_phase: "finish", video_id: id, video_state: "PUBLISHED", description: composeBody("FACEBOOK", ctx.post), title: ctx.post.title || undefined, access_token: token }),
+      classify,
+      timeoutMs: 120_000,
+    });
+  } catch (err) {
+    if (err instanceof PublishError && err.kind === "TRANSIENT") throw new PublishError("UNKNOWN_OUTCOME", `${err.message}. The Reel may or may not have been posted.`);
+    await ctx.saveState({ finalCallStartedAt: null });
+    throw err;
+  }
+  await ctx.saveState({ fbVideoId: id, finalCallStartedAt: null });
+  await ctx.log("submitted", `Facebook accepted the Reel (id ${id}); waiting for processing`);
+  return { status: "processing" as const, remoteId: id, checkAfterSec: 30 };
+}

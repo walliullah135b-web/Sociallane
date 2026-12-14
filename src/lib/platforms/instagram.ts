@@ -97,6 +97,10 @@ export const instagram: PlatformAdapter = {
     if (q?.config?.quota_total && q.quota_usage >= q.config.quota_total)
       throw rateLimited(`Instagram publishing quota used up (${q.quota_usage}/${q.config.quota_total} in 24h)`, 3600, "ig_quota");
 
+    if (process.env.SOCIALLANE_DESKTOP === "1")
+      // Instagram Login only accepts a public video URL, which the Mac app cannot offer. Direct
+      // upload needs Facebook Login for Business; it is not built yet, so say so instead of failing obscurely.
+      throw permanent("Instagram publishing is not available in SocialLane for Mac yet: Instagram must download the video from a public link, and this Mac has none. Use the Instagram app for now.", "ig_desktop_unsupported");
     const videoUrl = await ctx.publicVideoUrl(12 * 3600);
     const r = await platformFetch(`${G()}/me/media`, {
       label: "Instagram create container",
