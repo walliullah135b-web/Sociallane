@@ -1,0 +1,48 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SocialLane Settings</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<main>
+  <h1>Settings</h1>
+  <p class="lead">Everything here is stored encrypted on this Mac. Keys and secrets are never shown again after saving, and never leave this Mac except to the platform they belong to.</p>
+
+  <h2>Background publishing</h2>
+  <section>
+    <label class="toggle"><input type="checkbox" id="background"> <span><b>Keep publishing when the SocialLane window is closed</b><br>
+    <span class="muted small">Starts with your Mac (you'll see “SocialLane” in System Settings → General → Login Items). SocialLane keeps your Mac from idle-sleeping only while a post is due.
+    <b>Nothing is published while your Mac is asleep, shut down, or its lid is closed.</b> Posts that were due during sleep are published when it wakes, if they are less than 12 hours late; older ones wait for you to reschedule them.</span></span></label>
+    <p id="bgmsg" class="small"></p>
+  </section>
+
+  <h2>Platform apps</h2>
+  <p class="muted small">Each platform needs a developer app that <b>you</b> create (free) and connect here. Use these exact redirect URLs in each developer console. See Help → Setup Guide for step-by-step instructions.</p>
+  <div id="platforms"></div>
+
+  <h2>AI writing help (optional)</h2>
+  <section id="ai"></section>
+
+  <h2>Email notifications (optional)</h2>
+  <section id="email"></section>
+
+  <h2>Storage</h2>
+  <section id="storage"></section>
+
+  <h2>Backups</h2>
+  <section>
+    <p class="muted small">A backup holds your posts, schedules, accounts and settings (not videos). SocialLane makes one automatically each day it starts and before every update; the last 7 daily backups are kept.</p>
+    <table id="backups"></table>
+    <p><button id="backupNow">Back Up Now</button></p>
+  </section>
+
+  <h2>Password</h2>
+  <section>
+    <p class="muted small">Forgot your SocialLane password? Set a new one here. You'll be signed out and can sign in with the new password.</p>
+    <div class="row"><input type="password" id="pw1" placeholder="New password (10+ characters, letters and numbers)" autocomplete="new-password"><input type="password" id="pw2" placeholder="Repeat it" autocomplete="new-password"></div>
+    <p><button id="resetPw">Set New Password</button> <span id="pwmsg" class="small"></span></p>
+  </section>
+  <p class="muted small" id="about"></p>
+</main>
+<div class="bar"><span id="msg" class="small"></span><button id="save" class="primary">Save &amp; Restart SocialLane</button></div>
+<script src="settings.js"></script>
+</body></html>

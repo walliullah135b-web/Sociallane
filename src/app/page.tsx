@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { prisma } from "@/lib/db";
+import { getSessionUser } from "@/lib/auth/session";
 import { PublicFrame } from "@/components/public-frame";
 import { PlatformIcon, PLATFORM_ORDER } from "@/components/platform";
 
@@ -11,7 +14,14 @@ const features = [
   { t: "Your data stays yours", d: "Tokens are encrypted at rest, your library is private to you, and you can export or delete everything at any time." },
 ];
 
-export default function Landing() {
+export const dynamic = "force-dynamic";
+
+export default async function Landing() {
+  // Mac app: no marketing page. Go to the dashboard, sign-in, or first-run account setup.
+  if (process.env.SOCIALLANE_DESKTOP === "1") {
+    if (await getSessionUser()) redirect("/dashboard");
+    redirect((await prisma.user.count()) ? "/login" : "/register");
+  }
   return (
     <PublicFrame>
       <section className="mx-auto max-w-6xl px-5 pb-16 pt-16 sm:pt-24">

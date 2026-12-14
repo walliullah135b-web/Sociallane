@@ -1,0 +1,34 @@
+# Builds SocialLane.app. Run from the repository root via `npm run desktop:pack`.
+appId: com.sociallane.app
+productName: SocialLane
+copyright: SocialLane
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - ui/**
+  - package.json
+  - "!after-pack.cjs"
+# The service, web server, worker, database binaries and migrations (prepared by
+# scripts/build-desktop-payload.mjs) are copied into Resources/app by after-pack.cjs, outside
+# app.asar because they run as programs. (extraResources would drop their node_modules.)
+afterPack: ./after-pack.cjs
+asar: true
+npmRebuild: false
+electronLanguages: [en]
+mac:
+  target: [dir]
+  category: public.app-category.social-networking
+  icon: build/icon.png
+  # No paid Apple Developer ID: the workflow signs the app ad hoc after packaging.
+  identity: null
+  hardenedRuntime: false
+  minimumSystemVersion: "12.0"
+  extendInfo:
+
+    NSHumanReadableCopyright: Runs on this Mac only.
+linux:
+  target: [dir]
+  icon: build/icon.png
+publish: null

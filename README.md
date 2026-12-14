@@ -9,6 +9,15 @@ Upload a video once, get honest AI-written titles and captions from the footage 
 - **Account safety.** Per-account daily/weekly limits and minimum gaps, platform ceilings, duplicate detection, frequency warnings, automatic pause after repeated failures, and reconnect prompts for expired or revoked tokens.
 - **Security.** argon2id passwords, AES-256-GCM-encrypted platform tokens, http-only `__Host-` session cookies, CSRF origin checks, nonce-based CSP, rate limiting, audit log, strict per-user data isolation.
 
+## SocialLane for Mac
+
+The recommended way to use SocialLane: a normal Mac app (Apple silicon) that runs everything
+on your own Mac, with no server, no website and no costs. Download it from this repository's
+Releases, drag it to Applications, and open it. See **[docs/MAC_APP.md](docs/MAC_APP.md)**.
+
+Building it yourself: `npm ci && npm --prefix desktop ci && npm run build && npm run desktop:pack`
+on a Mac. GitHub Actions (`.github/workflows/mac.yml`) builds and tests it on every push.
+
 ## Features
 
 | Area | What you get |
@@ -42,7 +51,7 @@ With `SMTP_URL` empty, verification and reset emails are printed in the web serv
 
 To connect platforms, create developer apps and add their keys: see **[docs/OAUTH_SETUP.md](docs/OAUTH_SETUP.md)**.
 
-## Deploying publicly for $0
+## Deploying on a server instead (optional)
 
 SocialLane is designed to run **entirely free**, on one Oracle Cloud *Always Free* VM:
 - website, 24/7 publishing worker, Postgres, video storage and HTTPS all on the VM;

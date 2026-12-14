@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../lib/db";
 import { env } from "../lib/env";
 import { runWorkerTick, type Schedules } from "./tick";
+import { releaseKeepAwake, updateKeepAwake } from "./keep-awake";
 
 const workerId = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
 let stopping = false;
@@ -24,6 +25,7 @@ async function main() {
     await ticking;
     ticking = null;
     if (stopping) break;
+    await updateKeepAwake().catch((err) => console.error("[worker] keep-awake check failed", err));
     await new Promise((r) => setTimeout(r, e.WORKER_POLL_MS));
   }
 }
@@ -34,6 +36,7 @@ async function shutdown(signal: string) {
   console.log(`[worker] ${signal} received, finishing current work...`);
   // Give in-flight posts time to checkpoint; leases let another worker resume anything unfinished.
   await Promise.race([ticking, new Promise((r) => setTimeout(r, 25_000))]);
+  releaseKeepAwake();
   await prisma.$disconnect();
   process.exit(0);
 }

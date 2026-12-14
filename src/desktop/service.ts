@@ -20,7 +20,10 @@ import { arch, platform } from "node:os";
 import path from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
 import { appRoot, dataPaths, loadConfig, type DesktopConfig } from "./config";
+import { appVersion, childEnv } from "./env";
+export { childEnv };
 import { acquireLock, releaseLock } from "./lock";
+import { createBackup, dailyBackupIfDue, listBackups, restoreBackup, serviceRunning } from "./maintenance";
 import { createLogger, type Logger } from "./log";
 
 type Child = { name: string; proc?: ChildProcess; restarts: number; stopping: boolean };
@@ -32,50 +35,6 @@ export interface ServiceHandle {
 }
 
 const node = () => process.execPath; // Electron binary with ELECTRON_RUN_AS_NODE=1, or node
-
-export function childEnv(cfg: DesktopConfig, paths = dataPaths()): NodeJS.ProcessEnv {
-  return {
-    // Only what the app needs: never leak the parent's environment wholesale.
-    PATH: process.env.PATH,
-    HOME: process.env.HOME,
-    TMPDIR: process.env.TMPDIR,
-    LANG: process.env.LANG ?? "en_US.UTF-8",
-    ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE,
-    NODE_ENV: "production",
-    NEXT_TELEMETRY_DISABLED: "1",
-    SOCIALLANE_DESKTOP: "1",
-    HOSTNAME: "127.0.0.1",
-    PORT: String(cfg.port),
-    APP_URL: `http://127.0.0.1:${cfg.port}`,
-    DATABASE_URL: `postgresql://sociallane:${encodeURIComponent(cfg.dbPassword)}@127.0.0.1:${cfg.dbPort}/sociallane?connection_limit=8`,
-    SESSION_SECRET: cfg.sessionSecret,
-    TOKEN_ENCRYPTION_KEY: cfg.tokenEncryptionKey,
-    CRON_SECRET: cfg.cronSecret,
-    REGISTRATION_MODE: "first-user",
-    TRUST_PROXY_HOPS: "0",
-    STORAGE_DRIVER: "local",
-    LOCAL_STORAGE_DIR: paths.videos,
-    // A 256 GB Mac fills up fast: keep 10 GB free for macOS and refuse uploads below that.
-    MIN_FREE_DISK_MB: "10240",
-    USER_STORAGE_QUOTA_MB: "200000",
-    MAX_UPLOAD_MB: "4096",
-    VIDEO_RETENTION_DAYS: "30",
-    // Laptops sleep: allow a longer catch-up window before an overdue post is held for review.
-    MISSED_GRACE_HOURS: "12",
-    ...ffmpegEnv(),
-    // User-editable settings (platform app credentials, AI, email) override the defaults above.
-    ...cfg.settings,
-  };
-}
-
-function ffmpegEnv(): Record<string, string> {
-  const out: Record<string, string> = {};
-  const bin = path.join(appRoot(), "bin");
-  for (const [key, file] of [["FFMPEG_PATH", "ffmpeg"], ["FFPROBE_PATH", "ffprobe"]] as const) {
-    if (existsSync(path.join(bin, file))) out[key] = path.join(bin, file);
-  }
-  return out;
-}
 
 /** Path of a bundled PostgreSQL program. */
 export async function pgBinary(name: "pg_ctl" | "initdb" | "postgres"): Promise<string> {
@@ -109,6 +68,15 @@ async function startPostgres(cfg: DesktopConfig, log: Logger) {
   const paths = dataPaths();
   await stopLeftoverPostgres(paths.db, log);
   const fresh = !existsSync(path.join(paths.db, "PG_VERSION"));
+  if (!fresh) {
+    // The database is stopped right now, so this is the moment for the daily safety copy.
+    try {
+      const b = await dailyBackupIfDue(await appVersion());
+      if (b) log.info(`Daily backup saved: ${b.name} (${Math.round(b.bytes / 1024)} KB)`);
+    } catch (err) {
+      log.warn(`Daily backup failed: ${(err as Error).message}`);
+    }
+  }
   const pg = new EmbeddedPostgres({
     databaseDir: paths.db,
     port: cfg.dbPort,
@@ -180,7 +148,7 @@ function stopChild(child: Child, timeoutMs = 30_000): Promise<void> {
   });
 }
 
-async function waitForHealth(url: string, ms = 60_000) {
+async function waitForHealth(url: string, ms = 120_000) {
   const until = Date.now() + ms;
   while (Date.now() < until) {
     try {
@@ -232,7 +200,9 @@ export async function startService(opts: { foreground?: boolean } = {}): Promise
     pg = await startPostgres(cfg, log);
     const env = childEnv(cfg, paths);
     await migrate(env, log);
-    const standalone = existsSync(path.join(appRoot(), "server.js")) ? appRoot() : path.join(appRoot(), ".next", "standalone");
+    // Packaged app: web/ ; development checkout: .next/standalone/
+    const standalone = [path.join(appRoot(), "web"), path.join(appRoot(), ".next", "standalone")].find((d) => existsSync(path.join(d, "server.js")));
+    if (!standalone) throw new Error("The SocialLane web server files are missing; reinstall the app");
     supervise(web, [path.join(appRoot(), "dist", "web-entry.mjs"), path.join(standalone, "server.js")], standalone, env, log);
     supervise(worker, [path.join(appRoot(), "dist", "worker.mjs")], appRoot(), env, log);
     await waitForHealth(url);
@@ -251,7 +221,23 @@ if (process.argv[1] && /service\.(mjs|js|ts)$/.test(process.argv[1])) {
   // within 5 s. Remove them: shutdown must stop the worker first (so an upload in progress
   // can checkpoint), then the web server, and only then the database.
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.removeAllListeners(sig);
-  startService({ foreground: process.stdout.isTTY })
+  const sub = process.argv[2];
+  if (sub === "backup" || sub === "restore" || sub === "backups") {
+    // Maintenance from the command line (used by the automated tests and for support):
+    //   service.mjs backup | backups | restore <file>      (SocialLane must be stopped)
+    void (async () => {
+      process.umask(0o077);
+      if (sub === "backups") return console.log(JSON.stringify(await listBackups(), null, 2));
+      if (await serviceRunning()) throw new Error("Quit SocialLane (and turn off background publishing) first");
+      if (sub === "backup") return console.log(JSON.stringify(await createBackup("manual", { appVersion: await appVersion() })));
+      if (!process.argv[3]) throw new Error("Usage: service.mjs restore <backup file>");
+      await restoreBackup(process.argv[3]);
+      console.log(JSON.stringify({ restored: process.argv[3] }));
+    })().catch((err) => {
+      console.error((err as Error).message);
+      process.exit(1);
+    });
+  } else startService({ foreground: process.stdout.isTTY })
     .then((h) => {
       let stopping = false;
       const shutdown = () => {
@@ -264,6 +250,8 @@ if (process.argv[1] && /service\.(mjs|js|ts)$/.test(process.argv[1])) {
       process.on("SIGHUP", shutdown);
       // The window app talks to us over IPC when it started us; exit with it if asked.
       process.on("message", (m) => m === "stop" && shutdown());
+      // ...and if the window app goes away without asking (force quit, crash), stop cleanly too.
+      process.on("disconnect", shutdown);
       process.send?.("ready");
     })
     .catch((err) => {

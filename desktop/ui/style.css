@@ -1,0 +1,23 @@
+:root { color-scheme: light dark; --fg:#111; --muted:#667085; --line:#e4e7ec; --bg:#fff; --card:#f9fafb; --accent:#4f46e5; --err:#b42318; --warn:#b54708; }
+@media (prefers-color-scheme: dark) { :root { --fg:#f2f4f7; --muted:#98a2b3; --line:#344054; --bg:#101828; --card:#1d2939; --accent:#818cf8; --err:#f97066; --warn:#fdb022; } }
+* { box-sizing: border-box; }
+body { margin:0; font:14px/1.5 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color:var(--fg); background:var(--bg); }
+main { max-width: 680px; margin: 0 auto; padding: 24px 28px 64px; }
+h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 28px 0 8px; }
+p.lead, .muted { color: var(--muted); } .small { font-size: 12px; }
+section { background: var(--card); border:1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 12px 0; }
+label { display:block; font-weight: 600; margin: 10px 0 4px; }
+input[type=text], input[type=password], input[type=number], select { width:100%; padding: 8px 10px; border:1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); font: inherit; }
+.row { display:flex; gap: 10px; align-items:center; } .row > * { flex: 1; }
+button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: .5; cursor: default; }
+code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--bg); border: 1px solid var(--line); padding: 1px 5px; border-radius: 5px; word-break: break-all; }
+.saved { color: #067647; font-size: 12px; font-weight: 500; margin-left: 6px; }
+.warn { color: var(--warn); } .err { color: var(--err); }
+.toggle { display:flex; gap:10px; align-items:flex-start; font-weight: 400; } .toggle input { margin-top: 4px; }
+.bar { position: sticky; bottom: 0; background: var(--bg); border-top:1px solid var(--line); padding: 12px 28px; display:flex; gap: 12px; align-items:center; justify-content:flex-end; }
+table { width:100%; border-collapse: collapse; } td { padding: 6px 4px; border-top: 1px solid var(--line); font-size: 13px; }
+.center { min-height: 100vh; display:flex; flex-direction: column; align-items:center; justify-content:center; text-align:center; padding: 32px; }
+.spinner { width: 28px; height: 28px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; margin-bottom: 18px; }
+@keyframes spin { to { transform: rotate(360deg); } }

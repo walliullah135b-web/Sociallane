@@ -1,0 +1,109 @@
+# Builds SocialLane.app on GitHub's Apple silicon Macs and tests it there.
+# Cost: free for public repositories. For a private repository, macOS minutes count 10x
+# against the account's free Actions minutes (GitHub Free: 2,000/month, i.e. ~200 macOS
+# minutes); with GitHub's default $0 spending limit, runs stop instead of being billed.
+# A tag push (v1.2.3) also publishes the app as a GitHub Release, which is where the app's
+# "Check for Updates…" looks.
+name: Mac app
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build-and-test:
+    runs-on: macos-15 # Apple silicon (arm64)
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - name: Install
+        run: |
+          npm ci
+          npm install --no-save --no-audit --no-fund ffmpeg-static@5.3.0 ffprobe-static@3.1.0
+          npm --prefix desktop ci
+      - name: Check
+        run: |
+          npm run typecheck
+          npx tsc -p desktop/tsconfig.json
+          npm run lint
+          npx vitest run tests/unit
+      - name: Build
+        run: npm run build
+        env:
+          DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
+      - name: Package SocialLane.app
+        id: pack
+        run: |
+          npm run desktop:payload
+          VERSION=$(node -p 'require("./package.json").version')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          pack() { # pack <version> <outdir> [broken]
+            rm -rf desktop/release
+            (cd desktop && npx electron-builder --dir --mac --arm64 -c.extraMetadata.version="$1")
+            local app=desktop/release/mac-arm64/SocialLane.app
+            if [ "${3:-}" = broken ]; then printf 'process.exit(3);\n' > "$app/Contents/Resources/app/dist/service.mjs"; fi
+            # No paid Apple Developer ID: sign ad hoc so Apple silicon runs it and its seal is checkable.
+            codesign --force --deep --sign - "$app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            mkdir -p "$2" && rm -rf "$2/SocialLane.app" && ditto "$app" "$2/SocialLane.app"
+          }
+          pack "$VERSION" out/release
+          # Two extra builds only for the update test: a newer good one and a newer broken one.
+          pack 99.0.0 out/update-good
+          pack 99.0.1 out/update-broken broken
+          mkdir -p dist-mac
+          ditto -c -k --keepParent out/release/SocialLane.app "dist-mac/SocialLane-$VERSION-mac-arm64.zip"
+          (cd dist-mac && shasum -a 256 "SocialLane-$VERSION-mac-arm64.zip" > "SocialLane-$VERSION-mac-arm64.zip.sha256")
+          hdiutil create -volname SocialLane -srcfolder out/release/SocialLane.app -ov -format UDZO "dist-mac/SocialLane-$VERSION-mac-arm64.dmg"
+          ditto -c -k --keepParent out/update-good/SocialLane.app out/good.zip
+          ditto -c -k --keepParent out/update-broken/SocialLane.app out/broken.zip
+          du -sh out/release/SocialLane.app dist-mac/*
+      - name: Test the installed app
+        run: tests/desktop/mac-test.sh out/release/SocialLane.app
+      - name: Test updates and rollback
+        run: tests/desktop/mac-update-test.sh out/release/SocialLane.app out/good.zip out/broken.zip
+      - name: Keep test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-test-results
+          path: test-results/mac
+          retention-days: 14
+      - name: Keep the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: SocialLane-${{ steps.pack.outputs.version }}-mac-arm64
+          path: dist-mac/*
+          retention-days: 30
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: SocialLane-*-mac-arm64
+          merge-multiple: true
+          path: dist-mac
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist-mac/* --repo "$GITHUB_REPOSITORY" --title "SocialLane $TAG" \
+            --notes "SocialLane for Mac (Apple silicon). Install: open the .dmg and drag SocialLane to Applications. Existing installs: SocialLane menu → Check for Updates…"

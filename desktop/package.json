@@ -1,0 +1,16 @@
+{
+  "name": "sociallane-desktop",
+  "productName": "SocialLane",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SocialLane for Mac: schedule and publish videos from your own computer",
+  "author": "SocialLane",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "pack": "electron-builder --dir"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  }
+}

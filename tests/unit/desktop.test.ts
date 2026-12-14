@@ -5,7 +5,7 @@ import path from "node:path";
 import { dataPaths, loadConfig, readSettings, saveSettings } from "@/desktop/config";
 import { acquireLock, releaseLock } from "@/desktop/lock";
 import { redact } from "@/desktop/log";
-import { childEnv } from "@/desktop/service";
+import { childEnv } from "@/desktop/env";
 
 let home: string;
 beforeEach(async () => {

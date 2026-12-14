@@ -1,6 +1,6 @@
 "use client";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/components/api";
 import { useApi } from "@/components/hooks";
 import { useToast } from "@/components/toast";
@@ -21,6 +21,12 @@ export function AccountsView() {
   const [form, setForm] = useState({ daily: "", weekly: "", interval: "" });
   const [disc, setDisc] = useState<Acc | null>(null);
   const [busy, setBusy] = useState(false);
+  // Desktop app: sign-in finishes in the user's browser, so refresh when they come back.
+  useEffect(() => {
+    const onFocus = () => void reload();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [reload]);
   const connected = params.get("connected");
   const error = params.get("error");
 

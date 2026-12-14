@@ -12,3 +12,7 @@ next-env.d.ts
 .DS_Store
 test-results/
 dist/
+/build/desktop-app/
+/desktop/dist/
+/desktop/release/
+/desktop/node_modules/

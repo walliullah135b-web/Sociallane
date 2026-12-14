@@ -5,7 +5,7 @@ import { FlatCompat } from "@eslint/eslintrc";
 const compat = new FlatCompat({ baseDirectory: dirname(fileURLToPath(import.meta.url)) });
 
 const config = [
-  { ignores: [".next/**", "dist/**", "node_modules/**", "storage/**", "test-results/**", "next-env.d.ts"] },
+  { ignores: [".next/**", "dist/**", "node_modules/**", "build/**", "desktop/dist/**", "desktop/release/**", "desktop/node_modules/**", "storage/**", "test-results/**", "next-env.d.ts"] },
   ...compat.extends("next/core-web-vitals", "next/typescript"),
   {
     rules: {
@@ -15,6 +15,8 @@ const config = [
       "@typescript-eslint/no-unused-expressions": ["error", { allowShortCircuit: true, allowTernary: true }],
     },
   },
+  // Electron's build hook is CommonJS by design.
+  { files: ["desktop/after-pack.cjs"], rules: { "@typescript-eslint/no-require-imports": "off" } },
 ];
 
 export default config;
